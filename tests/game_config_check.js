@@ -22,7 +22,7 @@ const WEB = path.join(__dirname, "..", "src", "mathhunters", "web");
 const GAMES = ["subtraction", "multiplication"];
 
 // Mirrors engine.py — the server's answer to "is this hunt allowed?".
-const RULES = { max_operand: 999, max_pool_size: 64, mastery_target: 3 };
+const RULES = { max_operand: 999, max_pool_size: 64, mastery_default_target: 3 };
 
 let checks = 0;
 const failures = [];

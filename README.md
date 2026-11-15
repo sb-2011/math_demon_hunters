@@ -118,13 +118,19 @@ pairs are dropped; the forge shows the count and the full list before you start.
 
 - Correct answer: **+1 point** on that problem
 - Wrong answer: **−2 points** on that problem
-- Points never drop below **0** and never rise above **3**
-- A problem is **sealed** at 3 points (**purified**, in the jewel hunt)
+- Points never drop below **0** and never rise above the hunt's target
+- A problem is **sealed** at the target (**purified**, in the jewel hunt)
 - The series is **mastered** when every problem in the pool is sealed →
   celebration, then back to HQ
 
-Miss a sealed problem and the seal cracks: it drops to 1 and has to be earned
-back. Mastery means all of them are at 3 *at the same time*.
+The target — **right answers to seal a demon** — is set at HQ and defaults to
+**3**; anything from 1 to 10 works. It is a launch choice rather than part of a
+hunt's identity, so changing it reopens the same hunt at the new target and the
+points already earned carry over: raise it and there is more to do, lower it and
+whatever is already past it seals.
+
+Miss a sealed problem and the seal cracks: it drops by two and has to be earned
+back. Mastery means all of them are at the target *at the same time*.
 
 A missed problem is not swapped out for another one. The correct answer is shown
 and the *same problem comes straight back* — as many times as it takes — so every
@@ -137,6 +143,12 @@ return a couple of turns later to be answered cold.
 Some problems have a way in — a trick that turns one hard problem into a few
 easy ones. When a problem has one, the hunt draws it under the equation. This is
 on by default; the **Show the strategy picture** switch at HQ turns it off.
+
+The picture is scaffolding, so it comes away before the problem is sealed: it is
+drawn only while the problem is below **half the seal target, rounded up**, and
+the right answers after that have to be found unaided. At the default target of
+3 that means help on the first two tries and none on the third; at 4 it is the
+first two, at 5 the first three.
 
 Each game brings its own: the multiplication hunt draws
 [equal groups](#the-strategy-picture-equal-groups); the subtraction hunt has one
@@ -218,7 +230,8 @@ drilling one fact to death:
 3. **Relapse queue** — once corrected, that problem comes back about two turns
    later to be answered cold, with the answer no longer on screen.
 4. **Weighted rotation** — after that, each problem's chance of being picked
-   rises with how far it is from 3 points, how long it has gone unseen, and how
+   rises with how far it is from the seal target, how long it has gone unseen,
+   and how
    much recent trouble it has caused.
 5. **Expanding spacing** — the more solid a problem is, the longer the gap
    before it comes round again.
@@ -243,14 +256,15 @@ nothing.
 ## The screens
 
 **HQ (home)** — forge a new hunt (a number or a range on each side, live preview
-of the problem pool, countdown option, picture pack), or pick up a past hunt.
+of the problem pool, seal target, countdown option, picture pack), or pick up a
+past hunt.
 Each past hunt shows a progress ring, how many demons are sealed, and how many
 times it's been cleared. Mastered hunts get a crown and a **Replay** button.
 (The jewel hunt calls this screen *camp*, and counts shards purified.)
 
 **The hunt** — the picture (or the drawn foe), the countdown if it's on, the
-problem, the strategy picture when one applies, three point pips for the current
-problem, a hunt clock, a combo counter, and the
+problem, the strategy picture while one is still offered, a point pip per right
+answer still needed, a hunt clock, a combo counter, and the
 *Hunt Board* at the bottom showing every problem in the pool with its points, so
 a kid can see exactly what's left. Answer with the on-screen keypad or the real
 keyboard (digits, `−`, `Backspace`, `Enter`, `Esc` to quit to HQ). Tapping a box
@@ -297,7 +311,7 @@ Each problem is bound to one picture **by its position in the pool**, so
 `10 − 7` (or `3 × 7`) always shows the same image for the whole hunt. That's deliberate: the
 picture becomes a second retrieval cue alongside the numbers. The picture is the
 card you face, it takes the hit on a correct answer, a gold **SEALED** stamp
-slams onto it at 3 points, and every picture from the hunt reappears in the
+slams onto it once it is sealed, and every picture from the hunt reappears in the
 victory gallery. A pack smaller than the pool just repeats.
 
 ### Getting pictures
@@ -414,7 +428,8 @@ it is drilling: it reads the operator, the words, the colours and the forge rule
 from the game's `game.js`.
 
 The game rules live entirely in `engine.py` and are covered by tests — the
-tunable constants (mastery target, penalties, spacing) are all named at the top
+tunable constants (the default seal target, penalties, spacing) are all named at
+the top
 of that file if you want to adjust the difficulty.
 
 ## Tests

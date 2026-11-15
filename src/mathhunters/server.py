@@ -27,7 +27,9 @@ from . import games as games_mod
 from . import packs as packs_mod
 from .engine import (
     CORRECT_POINTS,
-    MASTERY_TARGET,
+    MASTERY_DEFAULT_TARGET,
+    MASTERY_MAX_TARGET,
+    MASTERY_MIN_TARGET,
     MAX_OPERAND,
     MAX_POOL_SIZE,
     TIMER_DEFAULT_SECONDS,
@@ -272,7 +274,9 @@ class HunterHandler(BaseHTTPRequestHandler):
             "packs": packs,
             "pack": self.default_pack if self.default_pack in names else None,
             "rules": {
-                "mastery_target": MASTERY_TARGET,
+                "mastery_default_target": MASTERY_DEFAULT_TARGET,
+                "mastery_min_target": MASTERY_MIN_TARGET,
+                "mastery_max_target": MASTERY_MAX_TARGET,
                 "correct_points": CORRECT_POINTS,
                 "wrong_penalty": WRONG_PENALTY,
                 "max_operand": MAX_OPERAND,
@@ -296,8 +300,11 @@ class HunterHandler(BaseHTTPRequestHandler):
 
         with self.store.lock:
             series = self.store.get_or_create(m1, m2, s1, s2, allow_negative)
-            # Timer settings are a launch choice, not part of the hunt's identity,
-            # so they are re-applied every time the hunt is opened.
+            # The seal target and the timer are launch choices, not part of the
+            # hunt's identity, so they are re-applied every time it is opened.
+            # Points already earned carry over to the new target.
+            if "mastery_target" in body:
+                series.retarget(body.get("mastery_target"))
             series.timer_enabled = bool(body.get("timer_enabled", series.timer_enabled))
             if "timer_seconds" in body:
                 series.timer_seconds = clamp_timer_seconds(body.get("timer_seconds"))

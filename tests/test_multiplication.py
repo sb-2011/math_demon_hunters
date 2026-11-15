@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from helpers import answer_correctly, solve_series  # noqa: E402
 from mathhunters import games as games_mod  # noqa: E402
 from mathhunters.engine import (  # noqa: E402
-    MASTERY_TARGET,
+    MASTERY_DEFAULT_TARGET,
     MAX_OPERAND,
     MAX_POOL_SIZE,
     MUL,
@@ -228,7 +228,7 @@ def test_a_hunt_runs_to_mastery_and_lands_in_history(jewel_client):
     final = solve_series(jewel_client, data)
     assert final["is_mastered"] is True
     assert final["mastered_count"] == final["pool_size"] == 8
-    assert final["total_asked"] == 8 * MASTERY_TARGET
+    assert final["total_asked"] == 8 * MASTERY_DEFAULT_TARGET
 
     _, boot = jewel_client("GET", "/api/bootstrap")
     assert [s["id"] for s in boot["series"]] == ["m2-3x1-4"]

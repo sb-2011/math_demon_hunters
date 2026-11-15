@@ -22,7 +22,7 @@ from helpers import (  # noqa: E402
     solve_series,
 )
 from mathhunters import packs as packs_mod  # noqa: E402
-from mathhunters.engine import MASTERY_TARGET, MAX_POOL_SIZE  # noqa: E402
+from mathhunters.engine import MASTERY_DEFAULT_TARGET, MAX_POOL_SIZE  # noqa: E402
 from mathhunters.storage import Store  # noqa: E402
 
 
@@ -48,7 +48,7 @@ def test_bootstrap_reports_rules_and_empty_history(client):
     status, data = client("GET", "/api/bootstrap")
     assert status == 200
     assert data["series"] == []
-    assert data["rules"]["mastery_target"] == MASTERY_TARGET
+    assert data["rules"]["mastery_default_target"] == MASTERY_DEFAULT_TARGET
     assert data["rules"]["max_pool_size"] == MAX_POOL_SIZE
     assert data["assets"] == {}
 
@@ -344,6 +344,71 @@ def test_path_traversal_is_blocked(client):
     assert client.raw("/assets/../../etc/passwd")[0] in (400, 404)
     assert client.raw("/static/../storage.py")[0] in (400, 404)
     assert client.raw("/pack/../../../etc/passwd")[0] in (400, 404)
+
+
+# --- how many right answers seal a problem -----------------------------------
+
+
+def test_a_hunt_runs_at_three_right_answers_unless_told_otherwise(client):
+    _, data = client("POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 4})
+    assert data["mastery_target"] == 3
+    assert data["strategy_cutoff"] == 2
+    assert data["points_possible"] == 15
+
+    _, boot = client("GET", "/api/bootstrap")
+    assert boot["rules"]["mastery_default_target"] == 3
+    assert boot["rules"]["mastery_min_target"] == 1
+    assert boot["rules"]["mastery_max_target"] == 10
+
+
+@pytest.mark.parametrize("target,cutoff", [(3, 2), (4, 2), (5, 3)])
+def test_the_picture_help_stops_halfway_to_the_seal(client, target, cutoff):
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 4, "mastery_target": target}
+    )
+    assert data["mastery_target"] == target
+    assert data["strategy_cutoff"] == cutoff
+
+
+def test_out_of_range_targets_are_clamped_not_rejected(client):
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 4, "mastery_target": 99}
+    )
+    assert data["mastery_target"] == 10
+
+
+def test_the_target_is_reapplied_when_a_hunt_is_reopened(client):
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 4, "mastery_target": 2}
+    )
+    _, data = answer_correctly(client, data)
+    assert data["points_earned"] == 1
+
+    # Reopened at a higher target: the point already earned stands, and there is
+    # simply more to do before the problem seals.
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 4, "mastery_target": 5}
+    )
+    assert data["mastery_target"] == 5
+    assert data["points_earned"] == 1
+    assert data["points_possible"] == 25
+    assert data["mastered_count"] == 0
+
+
+def test_a_hunt_sealed_at_a_higher_target_keeps_going(client):
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 0, "mastery_target": 1}
+    )
+    _, data = answer_correctly(client, data)
+    assert data["is_mastered"] is True
+
+    # A finished hunt normally starts over; raised past what it has earned, there
+    # is something left to do, so the point it has is kept instead.
+    _, data = client(
+        "POST", "/api/series", {"m1": 10, "m2": 10, "s1": 0, "s2": 0, "mastery_target": 3}
+    )
+    assert data["is_mastered"] is False
+    assert data["points_earned"] == 1
 
 
 # --- countdown ---------------------------------------------------------------

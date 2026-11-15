@@ -20,7 +20,8 @@
 
   const state = {
     rules: {
-      mastery_target: 3, correct_points: 1, wrong_penalty: 2,
+      mastery_default_target: 3, mastery_min_target: 1, mastery_max_target: 10,
+      correct_points: 1, wrong_penalty: 2,
       max_operand: 999, max_pool_size: 40,
       timer_default_seconds: 10, timer_min_seconds: 3, timer_max_seconds: 120,
     },
@@ -33,6 +34,9 @@
     modes: { ...GAME.sideModes },
     allowNegative: localStorage.getItem(pref("negative")) === "on",
     strategyOn: localStorage.getItem(pref("strategy")) !== "off",
+    // Right answers in a row that seal one problem — the forge's setting, which
+    // the hunt it opens is then run at.
+    masteryTarget: parseInt(localStorage.getItem(pref("mastery-target")), 10) || 3,
     timerEnabled: localStorage.getItem(pref("timer")) === "on",
     timerSeconds: parseInt(localStorage.getItem(pref("timer-seconds")), 10) || 10,
     askedAt: 0,
@@ -186,9 +190,42 @@
     return {
       m1, m2, s1, s2,
       allow_negative: state.allowNegative,
+      mastery_target: state.masteryTarget,
       timer_enabled: state.timerEnabled,
       timer_seconds: state.timerSeconds,
     };
+  }
+
+  /** Where the help stops: the first half of the climb, rounded up. */
+  const strategyCutoff = (target) => Math.ceil(target / 2);
+
+  /**
+   * The forge settings that are steppers rather than switches: how many right
+   * answers in a row seal a problem, and how long each problem gets.  Each one
+   * clamps to the engine's own range and is remembered between hunts.
+   */
+  const SETTING_STEPPERS = {
+    target: {
+      key: "mastery-target",
+      low: () => state.rules.mastery_min_target,
+      high: () => state.rules.mastery_max_target,
+      fallback: () => state.rules.mastery_default_target,
+      set: (value) => { state.masteryTarget = value; },
+      after: () => renderRules(),
+    },
+    timer: {
+      key: "timer-seconds",
+      low: () => state.rules.timer_min_seconds,
+      high: () => state.rules.timer_max_seconds,
+      fallback: () => state.rules.timer_default_seconds,
+      set: (value) => { state.timerSeconds = value; },
+    },
+  };
+
+  /** The line under the forge button, which spells out the scoring in force. */
+  function renderRules() {
+    $("rule-target").textContent = state.masteryTarget;
+    $("rule-help").textContent = strategyCutoff(state.masteryTarget);
   }
 
   /**
@@ -240,6 +277,20 @@
     setSideMode("m", s.m1 === s.m2 ? "one" : "range");
     setSideMode("s", s.s1 === s.s2 ? "one" : "range");
     setAllowNegative(s.allow_negative);
+    // Resuming a hunt from the history runs it at its own seal target, so the
+    // forge picks that up rather than overwriting it next time.
+    setMasteryTarget(s.mastery_target);
+  }
+
+  /** Point the forge at a seal target, remembering it for the next hunt. */
+  function setMasteryTarget(target) {
+    state.masteryTarget = Math.max(
+      state.rules.mastery_min_target,
+      Math.min(state.rules.mastery_max_target, parseInt(target, 10) || state.masteryTarget),
+    );
+    localStorage.setItem(pref("mastery-target"), String(state.masteryTarget));
+    $("input-target").value = state.masteryTarget;
+    renderRules();
   }
 
   function renderPreview() {
@@ -451,7 +502,7 @@
     const img = $("pack-img");
     if (img.src !== new URL(url, location.href).href) img.src = url;
     img.alt = `Picture for ${question.text}`;
-    card.classList.toggle("pack-card--sealed", question.points >= state.rules.mastery_target);
+    card.classList.toggle("pack-card--sealed", question.mastered);
   }
 
   /* --------------------------- strategy picture ------------------------- */
@@ -464,9 +515,25 @@
   // the strategy picture.
   let typingTarget = null;
 
+  /**
+   * Is the worked-out picture still offered for this problem?
+   *
+   * The help is scaffolding, so it comes away before the problem is sealed: it
+   * is drawn for the first half of the climb (the server's ``strategy_cutoff``,
+   * half the seal target rounded up) and the right answers after that have to be
+   * found unaided.
+   */
+  function strategyDue(question) {
+    if (!state.strategyOn || !question) return false;
+    const cutoff = state.series
+      ? state.series.strategy_cutoff
+      : strategyCutoff(state.masteryTarget);
+    return question.points < cutoff;
+  }
+
   function renderStrategy(question) {
     const panel = $("strategy");
-    const plan = state.strategyOn ? window.MathHunterStrategies.find(question) : null;
+    const plan = strategyDue(question) ? window.MathHunterStrategies.find(question) : null;
     strategy = plan ? { plan, values: plan.steps.map(() => null) } : null;
     // The boxes from the last problem are gone, so typing goes back to the answer.
     typingTarget = $("answer");
@@ -671,7 +738,7 @@
 
   function renderPips(points) {
     const wrap = $("pips");
-    const target = state.rules.mastery_target;
+    const target = state.series.mastery_target;
     if (wrap.children.length !== target) {
       wrap.innerHTML = "";
       for (let i = 0; i < target; i++) {
@@ -696,7 +763,7 @@
     for (const p of s.problems) {
       const tile = document.createElement("div");
       tile.className = "tile" + (p.mastered ? " tile--done" : "") + (samePair(p, s.question) ? " tile--active" : "");
-      const pips = Array.from({ length: state.rules.mastery_target },
+      const pips = Array.from({ length: s.mastery_target },
         (_, i) => `<span class="tile__pip${i < p.points ? " on" : ""}"></span>`).join("");
       tile.innerHTML = `<div class="tile__eq">${p.text}</div><div class="tile__pips">${pips}</div>`;
       board.appendChild(tile);
@@ -957,7 +1024,7 @@
     const names = state.packs.map((p) => p.name);
     state.pack = data.pack || (names.includes(remembered) ? remembered : null);
 
-    $("rule-target").textContent = state.rules.mastery_target;
+    setMasteryTarget(state.masteryTarget);  // re-clamp to the rules just loaded
     applyAssets();
     renderPacks();
     renderHistory();
@@ -1029,6 +1096,10 @@
       negativeToggle.addEventListener("change", () => { setAllowNegative(negativeToggle.checked); sfx("key"); });
     }
 
+    // How many right answers in a row seal one problem.
+    $("input-target").value = state.masteryTarget;
+    renderRules();
+
     // Countdown option
     const timerToggle = $("timer-toggle");
     timerToggle.checked = state.timerEnabled;
@@ -1041,26 +1112,28 @@
       sfx("key");
     });
 
-    // Steppers — the timer stepper clamps to its own range, the others to operands.
+    // Steppers — the setting steppers each clamp to their own range and remember
+    // what they are set to; the operand steppers clamp to what the pad holds and
+    // just redraw the preview.
     for (const stepper of document.querySelectorAll(".stepper")) {
       const input = stepper.querySelector(".stepper__input");
-      const isTimer = stepper.dataset.field === "timer";
-      const low = isTimer ? state.rules.timer_min_seconds : 0;
-      const high = () => (isTimer ? state.rules.timer_max_seconds : state.rules.max_operand);
+      const setting = SETTING_STEPPERS[stepper.dataset.field];
+      const low = () => (setting ? setting.low() : 0);
+      const high = () => (setting ? setting.high() : state.rules.max_operand);
+      const clamp = (value, fallback) =>
+        Math.max(low(), Math.min(high(), Number.isFinite(value) ? value : fallback));
 
       const commit = (value) => {
-        if (isTimer) {
-          state.timerSeconds = value;
-          localStorage.setItem(pref("timer-seconds"), String(value));
-        } else {
-          renderPreview();
-        }
+        if (!setting) { renderPreview(); return; }
+        setting.set(value);
+        localStorage.setItem(pref(setting.key), String(value));
+        setting.after?.();
       };
 
       for (const btn of stepper.querySelectorAll(".stepper__btn")) {
         btn.addEventListener("click", () => {
           const step = parseInt(btn.dataset.step, 10);
-          const next = Math.max(low, Math.min(high(), (parseInt(input.value, 10) || 0) + step));
+          const next = clamp((parseInt(input.value, 10) || 0) + step, low());
           input.value = next;
           commit(next);
           sfx("key");
@@ -1068,13 +1141,13 @@
       }
       input.addEventListener("input", () => {
         input.value = input.value.replace(/[^\d]/g, "").slice(0, 3);
-        if (isTimer) commit(Math.max(low, Math.min(high(), parseInt(input.value, 10) || low)));
+        if (setting) commit(clamp(parseInt(input.value, 10), low()));
         else renderPreview();
       });
-      // Snap a half-typed timer value back into range when the field is left.
-      if (isTimer) {
+      // Snap a half-typed setting back into range when the field is left.
+      if (setting) {
         input.addEventListener("blur", () => {
-          const value = Math.max(low, Math.min(high(), parseInt(input.value, 10) || state.rules.timer_default_seconds));
+          const value = clamp(parseInt(input.value, 10), setting.fallback());
           input.value = value;
           commit(value);
         });

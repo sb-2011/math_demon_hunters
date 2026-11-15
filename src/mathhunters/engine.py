@@ -23,12 +23,14 @@ Pairs that would go below zero are dropped from a subtraction pool unless
 been taught.  Multiplication keeps every pair -- none of them go anywhere
 awkward -- but the ranges may not reach past what the answer pad can hold.
 
-Each problem carries a point score in ``[0, MASTERY_TARGET]``:
+Each problem carries a point score in ``[0, series.mastery_target]``:
 
   * correct answer -> ``+1``
   * wrong answer   -> ``-2`` (never below zero)
 
-The series is mastered once every problem sits at ``MASTERY_TARGET``.
+The series is mastered once every problem sits at its ``mastery_target`` -- how
+many right answers in a row seal a problem.  It defaults to three and is set per
+hunt when the hunt is opened, like the countdown.
 
 A missed problem is not swapped out: it stays up and is asked again until it is
 answered correctly, so a round always ends on the right answer and the problem
@@ -56,7 +58,11 @@ from typing import Any
 
 # --- Scoring rules -----------------------------------------------------------
 
-MASTERY_TARGET = 3
+# How many right answers in a row seal a problem.  Set per hunt; these bound it.
+MASTERY_DEFAULT_TARGET = 3
+MASTERY_MIN_TARGET = 1
+MASTERY_MAX_TARGET = 10
+
 CORRECT_POINTS = 1
 WRONG_PENALTY = 2
 MIN_POINTS = 0
@@ -250,9 +256,11 @@ class ProblemState:
     relapse_due: int | None = None
     fastest_ms: int | None = None
     last_ms: int | None = None
-    # Which operation this pair is read under.  The series it belongs to sets it;
-    # it is not saved, since the series already records the operation.
+    # Which operation this pair is read under, and how many points seal it.  The
+    # series it belongs to sets both; neither is saved on the problem, since the
+    # series already records them.
     rules: Operation = field(default=SUBTRACTION, repr=False, compare=False)
+    target: int = field(default=MASTERY_DEFAULT_TARGET, repr=False, compare=False)
 
     @property
     def key(self) -> ProblemKey:
@@ -268,7 +276,7 @@ class ProblemState:
 
     @property
     def mastered(self) -> bool:
-        return self.points >= MASTERY_TARGET
+        return self.points >= self.target
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -287,11 +295,14 @@ class ProblemState:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ProblemState":
+    def from_dict(
+        cls, data: dict[str, Any], target: int = MASTERY_DEFAULT_TARGET
+    ) -> "ProblemState":
         return cls(
             m=int(data["m"]),
             s=int(data["s"]),
-            points=_clamp(int(data.get("points", 0)), MIN_POINTS, MASTERY_TARGET),
+            target=target,
+            points=_clamp(int(data.get("points", 0)), MIN_POINTS, target),
             asked=int(data.get("asked", 0)),
             correct=int(data.get("correct", 0)),
             wrong=int(data.get("wrong", 0)),
@@ -315,6 +326,9 @@ class Series:
     allow_negative: bool = False
     op: str = SUB  # which operation this hunt practises
     problems: dict[ProblemKey, ProblemState] = field(default_factory=dict)
+    # Right answers in a row needed to seal one problem.  Set when the hunt is
+    # opened; use ``retarget`` to change it on a hunt that already has progress.
+    mastery_target: int = MASTERY_DEFAULT_TARGET
     timer_enabled: bool = False
     timer_seconds: int = TIMER_DEFAULT_SECONDS
     turn: int = 0
@@ -373,15 +387,24 @@ class Series:
         s2: int,
         allow_negative: bool = False,
         op: str = SUB,
+        mastery_target: int = MASTERY_DEFAULT_TARGET,
     ) -> "Series":
         rules = operation(op)
         allow_negative = allow_negative and rules.supports_negative
         validate_series(m1, m2, s1, s2, allow_negative, op=rules)
+        target = clamp_mastery_target(mastery_target)
         series = cls(
-            m1=m1, m2=m2, s1=s1, s2=s2, allow_negative=allow_negative, op=rules.id
+            m1=m1,
+            m2=m2,
+            s1=s1,
+            s2=s2,
+            allow_negative=allow_negative,
+            op=rules.id,
+            mastery_target=target,
         )
         series.problems = {
-            key: ProblemState(m=key[0], s=key[1], rules=rules) for key in series.pool_keys()
+            key: ProblemState(m=key[0], s=key[1], rules=rules, target=target)
+            for key in series.pool_keys()
         }
         return series
 
@@ -428,11 +451,34 @@ class Series:
 
     @property
     def points_possible(self) -> int:
-        return self.pool_size * MASTERY_TARGET
+        return self.pool_size * self.mastery_target
 
     @property
     def is_mastered(self) -> bool:
         return self.pool_size > 0 and all(p.mastered for p in self.problems.values())
+
+    @property
+    def strategy_cutoff(self) -> int:
+        """Points at which a problem stops being shown its worked-out picture.
+
+        The help is scaffolding, so it comes away before the problem is sealed:
+        it is drawn for the first half of the climb -- rounded up, so a target of
+        three or four shows it twice and a target of five shows it three times --
+        and the rest of the right answers have to be found unaided.
+        """
+        return (self.mastery_target + 1) // 2
+
+    def retarget(self, mastery_target: Any) -> None:
+        """Change how many right answers in a row seal a problem.
+
+        Points already earned carry over, so raising the target just means more
+        to do and lowering it can seal a problem outright.
+        """
+        self.mastery_target = clamp_mastery_target(mastery_target)
+        for problem in self.problems.values():
+            problem.target = self.mastery_target
+            problem.points = min(problem.points, self.mastery_target)
+        self.updated_at = time.time()
 
     # -- session clock --------------------------------------------------------
 
@@ -534,7 +580,7 @@ class Series:
 
         if correct:
             problem.correct += 1
-            problem.points = min(problem.points + CORRECT_POINTS, MASTERY_TARGET)
+            problem.points = min(problem.points + CORRECT_POINTS, self.mastery_target)
             problem.heat = problem.heat * HEAT_DECAY_ON_CORRECT
             self.total_correct += 1
             self.streak += 1
@@ -620,6 +666,7 @@ class Series:
             "s2": self.s2,
             "allow_negative": self.allow_negative,
             "op": self.op,
+            "mastery_target": self.mastery_target,
             "timer_enabled": self.timer_enabled,
             "timer_seconds": self.timer_seconds,
             "problems": [p.to_dict() for p in self.ordered_problems()],
@@ -649,6 +696,7 @@ class Series:
         rules = operation(str(data.get("op", SUB)))
         allow_negative = bool(data.get("allow_negative", False)) and rules.supports_negative
         validate_series(m1, m2, s1, s2, allow_negative, op=rules)
+        target = clamp_mastery_target(data.get("mastery_target", MASTERY_DEFAULT_TARGET))
         series = cls(
             m1=m1,
             m2=m2,
@@ -656,6 +704,7 @@ class Series:
             s2=s2,
             allow_negative=allow_negative,
             op=rules.id,
+            mastery_target=target,
             timer_enabled=bool(data.get("timer_enabled", False)),
             timer_seconds=clamp_timer_seconds(data.get("timer_seconds", TIMER_DEFAULT_SECONDS)),
             turn=int(data.get("turn", 0)),
@@ -672,15 +721,16 @@ class Series:
         )
         stored: dict[ProblemKey, ProblemState] = {}
         for raw in data.get("problems", []):
-            problem = ProblemState.from_dict(raw)
+            problem = ProblemState.from_dict(raw, target=target)
             stored[problem.key] = problem
         # Rebuild from the ranges so a hand-edited file can never desync the pool.
         series.problems = {
-            key: stored.get(key, ProblemState(m=key[0], s=key[1], rules=rules))
+            key: stored.get(key, ProblemState(m=key[0], s=key[1], rules=rules, target=target))
             for key in series.pool_keys()
         }
         for problem in series.problems.values():
             problem.rules = rules
+            problem.target = target
         series.current_key = _as_key(data.get("current_key"), series.problems)
         series.retrying = bool(data.get("retrying", False)) and series.current_key is not None
         return series
@@ -699,6 +749,8 @@ class Series:
             "allow_negative": self.allow_negative,
             "op": self.op,
             "label": self.label,
+            "mastery_target": self.mastery_target,
+            "strategy_cutoff": self.strategy_cutoff,
             "timer_enabled": self.timer_enabled,
             "timer_seconds": self.timer_seconds,
             "elapsed_ms": self.elapsed_ms_now(),
@@ -810,6 +862,15 @@ def migrate_series(data: dict[str, Any]) -> dict[str, Any]:
     return upgraded
 
 
+def clamp_mastery_target(value: Any) -> int:
+    """Coerce a stored or requested seal target into the supported range."""
+    try:
+        target = int(value)
+    except (TypeError, ValueError):
+        return MASTERY_DEFAULT_TARGET
+    return _clamp(target, MASTERY_MIN_TARGET, MASTERY_MAX_TARGET)
+
+
 def clamp_timer_seconds(value: Any) -> int:
     """Coerce a stored or requested countdown into the supported range."""
     try:
@@ -824,7 +885,7 @@ def problem_weight(problem: ProblemState, turn: int) -> float:
     if problem.last_seen_turn < 0:
         return UNSEEN_WEIGHT
 
-    need = MASTERY_TARGET - problem.points
+    need = problem.target - problem.points
     urgency = 1.0 + URGENCY_PER_POINT * need
 
     staleness = min(turn - problem.last_seen_turn, STALENESS_CAP)

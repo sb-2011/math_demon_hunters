@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mathhunters import engine  # noqa: E402
 from mathhunters.engine import (  # noqa: E402
-    MASTERY_TARGET,
+    MASTERY_DEFAULT_TARGET,
+    MASTERY_MAX_TARGET,
+    MASTERY_MIN_TARGET,
     MAX_POOL_SIZE,
     REVIEW_GAP,
     REVIEW_MIN_STALENESS,
@@ -24,6 +26,7 @@ from mathhunters.engine import (  # noqa: E402
     Series,
     SeriesError,
     choose_problem,
+    clamp_mastery_target,
     clamp_timer_seconds,
     eligible_reviews,
     migrate_series,
@@ -44,9 +47,16 @@ class _FakeClock:
         self.now += seconds
 
 
-def make(m1: int = 10, m2: int = 10, s1: int = 0, s2: int = 9, allow_negative: bool = False) -> Series:
+def make(
+    m1: int = 10,
+    m2: int = 10,
+    s1: int = 0,
+    s2: int = 9,
+    allow_negative: bool = False,
+    mastery_target: int = MASTERY_DEFAULT_TARGET,
+) -> Series:
     """A hunt — by default the classic one-start-number shape, 10 − [0…9]."""
-    return Series.create(m1, m2, s1, s2, allow_negative)
+    return Series.create(m1, m2, s1, s2, allow_negative, mastery_target=mastery_target)
 
 
 def ask(
@@ -163,13 +173,13 @@ def test_correct_answer_adds_one_point():
 
 def test_wrong_answer_subtracts_two_points():
     series = make()
-    for _ in range(MASTERY_TARGET):
+    for _ in range(MASTERY_DEFAULT_TARGET):
         ask(series, (10, 4))
-    assert series.problems[10, 4].points == MASTERY_TARGET
+    assert series.problems[10, 4].points == MASTERY_DEFAULT_TARGET
 
     result = ask(series, (10, 4), correct=False)
     assert result["correct"] is False
-    assert result["points"] == MASTERY_TARGET - 2
+    assert result["points"] == MASTERY_DEFAULT_TARGET - 2
     assert result["delta"] == -2
 
 
@@ -184,28 +194,29 @@ def test_points_are_capped_at_the_mastery_target():
     series = make()
     for _ in range(12):
         ask(series, (10, 3))
-    assert series.problems[10, 3].points == MASTERY_TARGET
+    assert series.problems[10, 3].points == MASTERY_DEFAULT_TARGET
 
 
 def test_series_is_mastered_only_when_every_problem_is_at_target():
     series = make(10, 10, 0, 2)
     result = None
     for v in (0, 1, 2):
-        for _ in range(MASTERY_TARGET):
+        for _ in range(MASTERY_DEFAULT_TARGET):
             result = ask(series, (10, v))
     assert series.is_mastered
     assert result["series_mastered"] is True
     assert series.completions == 1
 
 
-def test_the_mastery_target_is_three_points():
-    assert MASTERY_TARGET == 3
+def test_the_mastery_target_is_three_points_by_default():
+    assert MASTERY_DEFAULT_TARGET == 3
+    assert make().mastery_target == 3
 
 
 def test_mastery_needs_a_full_score_on_each_problem_even_after_a_miss():
     series = make(10, 10, 0, 1)
     for v in (0, 1):
-        for _ in range(MASTERY_TARGET):
+        for _ in range(MASTERY_DEFAULT_TARGET):
             ask(series, (10, v))
     assert series.is_mastered
 
@@ -220,13 +231,13 @@ def test_mastery_needs_a_full_score_on_each_problem_even_after_a_miss():
 
 def test_missing_a_mastered_problem_breaks_its_seal():
     series = make()
-    for _ in range(MASTERY_TARGET):
+    for _ in range(MASTERY_DEFAULT_TARGET):
         ask(series, (10, 5))
     assert series.problems[10, 5].mastered
 
     result = ask(series, (10, 5), correct=False)
     assert result["seal_broken"] is True
-    assert series.problems[10, 5].points == MASTERY_TARGET - WRONG_PENALTY
+    assert series.problems[10, 5].points == MASTERY_DEFAULT_TARGET - WRONG_PENALTY
     assert not series.problems[10, 5].mastered
 
 
@@ -256,6 +267,87 @@ def test_negative_results_are_supported_when_the_take_away_is_bigger():
     assert result["correct"] is True
 
 
+# --- how many right answers seal a problem -----------------------------------
+
+
+@pytest.mark.parametrize("target", [1, 2, 5, 10])
+def test_a_hunt_seals_a_problem_at_its_own_target(target):
+    series = make(10, 10, 0, 0, mastery_target=target)
+    for _ in range(target - 1):
+        ask(series, (10, 0))
+        assert not series.problems[10, 0].mastered
+    ask(series, (10, 0))
+    assert series.problems[10, 0].mastered
+    assert series.is_mastered
+
+
+def test_the_target_scales_what_a_hunt_is_worth():
+    series = make(10, 10, 0, 4, mastery_target=5)
+    assert series.points_possible == 5 * 5
+    assert series.problems[10, 0].target == 5
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(0, 1), (1, 1), (3, 3), (10, 10), (11, 10), (None, 3), ("7", 7), ("lots", 3)],
+)
+def test_an_out_of_range_target_is_pulled_back_into_range(value, expected):
+    assert clamp_mastery_target(value) == expected
+
+
+def test_a_hunt_cannot_be_forged_past_the_target_limits():
+    assert make(mastery_target=0).mastery_target == MASTERY_MIN_TARGET
+    assert make(mastery_target=99).mastery_target == MASTERY_MAX_TARGET
+
+
+@pytest.mark.parametrize("target,cutoff", [(1, 1), (2, 1), (3, 2), (4, 2), (5, 3), (10, 5)])
+def test_the_picture_help_covers_half_the_climb_rounded_up(target, cutoff):
+    """The help is drawn while a problem is below the cutoff, and not after."""
+    assert make(mastery_target=target).strategy_cutoff == cutoff
+
+
+def test_raising_the_target_keeps_the_points_already_earned():
+    series = make(10, 10, 0, 1)
+    for v in (0, 1):
+        for _ in range(MASTERY_DEFAULT_TARGET):
+            ask(series, (10, v))
+    assert series.is_mastered
+
+    series.retarget(5)
+    assert series.mastery_target == 5
+    assert series.points_earned == 6  # the three points each still stand
+    assert not series.is_mastered
+    assert series.strategy_cutoff == 3  # and the help is back for two more answers
+
+
+def test_lowering_the_target_seals_what_is_already_past_it():
+    series = make(10, 10, 0, 1, mastery_target=5)
+    for v in (0, 1):
+        for _ in range(4):
+            ask(series, (10, v))
+    assert not series.is_mastered
+
+    series.retarget(2)
+    assert series.is_mastered
+    assert series.points_earned == 4  # clamped down to the new target
+
+
+def test_a_hunts_target_survives_being_saved_and_loaded():
+    series = make(10, 10, 0, 2, mastery_target=4)
+    ask(series, (10, 1))
+    restored = Series.from_dict(series.to_dict())
+    assert restored.mastery_target == 4
+    assert restored.points_possible == 12
+    assert restored.problems[10, 1].target == 4
+
+
+def test_a_hunt_saved_before_the_target_was_a_setting_loads_at_three():
+    series = make(10, 10, 0, 2)
+    data = series.to_dict()
+    del data["mastery_target"]
+    assert Series.from_dict(data).mastery_target == MASTERY_DEFAULT_TARGET
+
+
 # --- countdown ---------------------------------------------------------------
 
 
@@ -282,7 +374,7 @@ def test_running_out_of_time_scores_like_a_wrong_answer():
 
 def test_a_timeout_breaks_a_seal_and_holds_the_problem():
     series = make()
-    for _ in range(MASTERY_TARGET):
+    for _ in range(MASTERY_DEFAULT_TARGET):
         ask(series, (10, 5))
 
     series.current_key = (10, 5)
@@ -419,7 +511,7 @@ def test_finishing_a_hunt_stops_the_clock(monkeypatch):
     series.resume()
 
     for v in (0, 1):
-        for _ in range(MASTERY_TARGET):
+        for _ in range(MASTERY_DEFAULT_TARGET):
             clock.advance(2.0)
             ask(series, (10, v))
 
@@ -607,7 +699,7 @@ def test_weight_rises_with_distance_from_mastery():
         problem.last_seen_turn = 0
     series.turn = 5
     series.problems[10, 0].points = 0
-    series.problems[10, 1].points = MASTERY_TARGET
+    series.problems[10, 1].points = MASTERY_DEFAULT_TARGET
     assert problem_weight(series.problems[10, 0], series.turn) > problem_weight(series.problems[10, 1], series.turn)
 
 
@@ -615,7 +707,7 @@ def test_weight_rises_the_longer_a_problem_goes_unseen():
     series = make(10, 10, 0, 9)
     series.turn = 30
     fresh, stale = series.problems[10, 0], series.problems[10, 1]
-    fresh.points = stale.points = MASTERY_TARGET
+    fresh.points = stale.points = MASTERY_DEFAULT_TARGET
     fresh.last_seen_turn = 29
     stale.last_seen_turn = 2
     assert problem_weight(stale, series.turn) > problem_weight(fresh, series.turn)
@@ -625,7 +717,7 @@ def test_unfinished_work_outranks_sealed_problems():
     """Sealed demons come back for freshness, but never ahead of unfinished ones."""
     series = make(10, 10, 0, 4)
     for v in range(4):
-        series.problems[10, v].points = MASTERY_TARGET
+        series.problems[10, v].points = MASTERY_DEFAULT_TARGET
         series.problems[10, v].wrong = 1  # all of them were fumbled at some point
         series.problems[10, v].last_seen_turn = 0
     series.problems[10, 4].points = 2
@@ -671,7 +763,7 @@ def test_scheduler_always_returns_a_problem_even_when_all_are_cooling_down():
 def test_a_finished_series_stops_handing_out_problems():
     series = make(10, 10, 0, 1)
     for v in (0, 1):
-        for _ in range(MASTERY_TARGET):
+        for _ in range(MASTERY_DEFAULT_TARGET):
             ask(series, (10, v))
     assert series.next_problem() is None
 
@@ -691,8 +783,8 @@ def test_a_perfect_run_asks_each_problem_exactly_the_target_number_of_times(rang
             asks[problem.key] += 1
             series.answer(series.expected(problem.key))
 
-        assert set(asks.values()) == {MASTERY_TARGET}, f"seed {seed}: {asks}"
-        assert series.total_asked == series.pool_size * MASTERY_TARGET
+        assert set(asks.values()) == {MASTERY_DEFAULT_TARGET}, f"seed {seed}: {asks}"
+        assert series.total_asked == series.pool_size * MASTERY_DEFAULT_TARGET
 
 
 def test_a_sealed_problem_with_a_clean_record_is_not_asked_again():
@@ -701,7 +793,7 @@ def test_a_sealed_problem_with_a_clean_record_is_not_asked_again():
         problem.points = 1
         problem.last_seen_turn = 20
     clean = series.problems[10, 4]
-    clean.points, clean.wrong, clean.last_seen_turn = MASTERY_TARGET, 0, 5
+    clean.points, clean.wrong, clean.last_seen_turn = MASTERY_DEFAULT_TARGET, 0, 5
     series.turn = 40
 
     rng = random.Random(0)
@@ -716,7 +808,7 @@ def test_a_sealed_problem_that_was_missed_does_come_back():
         problem.points = 1
         problem.last_seen_turn = 20
     shaky = series.problems[10, 3]
-    shaky.points, shaky.wrong, shaky.last_seen_turn = MASTERY_TARGET, 2, 5
+    shaky.points, shaky.wrong, shaky.last_seen_turn = MASTERY_DEFAULT_TARGET, 2, 5
     series.turn = 40
 
     assert [p.key for p in eligible_reviews(series, series.ordered_problems())] == [(10, 3)]
@@ -730,7 +822,7 @@ def test_a_freshly_seen_sealed_problem_is_not_reviewed_immediately():
         problem.points = 1
         problem.last_seen_turn = 20
     shaky = series.problems[10, 3]
-    shaky.points, shaky.wrong = MASTERY_TARGET, 2
+    shaky.points, shaky.wrong = MASTERY_DEFAULT_TARGET, 2
     shaky.last_seen_turn = 39  # only one turn ago
     series.turn = 40
     assert eligible_reviews(series, series.ordered_problems()) == []
@@ -773,7 +865,7 @@ def test_unfinished_problems_are_never_passed_over_for_a_sealed_one():
 def test_restart_clears_points_but_keeps_lifetime_stats():
     series = make(10, 10, 0, 2)
     for v in (0, 1, 2):
-        for _ in range(MASTERY_TARGET):
+        for _ in range(MASTERY_DEFAULT_TARGET):
             ask(series, (10, v))
     assert series.is_mastered
 
@@ -781,8 +873,8 @@ def test_restart_clears_points_but_keeps_lifetime_stats():
     assert series.points_earned == 0
     assert not series.is_mastered
     assert series.completions == 1
-    assert series.total_asked == 3 * MASTERY_TARGET
-    assert series.best_streak == 3 * MASTERY_TARGET
+    assert series.total_asked == 3 * MASTERY_DEFAULT_TARGET
+    assert series.best_streak == 3 * MASTERY_DEFAULT_TARGET
 
 
 @pytest.mark.parametrize("ranges", [(12, 12, 3, 8), (3, 8, 2, 2), (10, 13, 0, 5), (2, 4, 0, 9)])

@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mathhunters import games as games_mod  # noqa: E402
-from mathhunters.engine import MASTERY_TARGET, MAX_OPERAND, MAX_POOL_SIZE  # noqa: E402
+from mathhunters.engine import MASTERY_DEFAULT_TARGET, MAX_OPERAND, MAX_POOL_SIZE  # noqa: E402
 from mathhunters.server import WEB_DIR  # noqa: E402
 
 NODE = shutil.which("node")
@@ -54,5 +54,5 @@ def test_the_front_end_script_is_shared_not_copied():
 def test_the_javascript_check_knows_the_real_limits():
     """The node check hard-codes the engine's limits; keep them in step."""
     rules = (CHECK.read_text().split("const RULES =", 1)[1]).split("\n", 1)[0]
-    for value in (MAX_OPERAND, MAX_POOL_SIZE, MASTERY_TARGET):
+    for value in (MAX_OPERAND, MAX_POOL_SIZE, MASTERY_DEFAULT_TARGET):
         assert str(value) in rules, f"{value} is missing from {rules.strip()}"
