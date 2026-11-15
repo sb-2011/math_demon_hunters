@@ -23,10 +23,14 @@ Pairs that would go below zero are dropped from a subtraction pool unless
 been taught.  Multiplication keeps every pair -- none of them go anywhere
 awkward -- but the ranges may not reach past what the answer pad can hold.
 
-Each problem carries a point score in ``[0, series.mastery_target]``:
+Each problem carries a count of right answers in a row, in
+``[0, series.mastery_target]``:
 
   * correct answer -> ``+1``
-  * wrong answer   -> ``-2`` (never below zero)
+  * wrong answer   -> back to ``0``
+
+A miss wipes the run rather than denting it: the point of the count is that the
+right answers were consecutive, so one wrong answer makes them not.
 
 The series is mastered once every problem sits at its ``mastery_target`` -- how
 many right answers in a row seal a problem.  It defaults to three and is set per
@@ -64,8 +68,7 @@ MASTERY_MIN_TARGET = 1
 MASTERY_MAX_TARGET = 10
 
 CORRECT_POINTS = 1
-WRONG_PENALTY = 2
-MIN_POINTS = 0
+MIN_POINTS = 0  # where a miss puts a problem: its run of right answers is over
 
 # An answer slower than this still counts, but the problem is treated as
 # "not yet fluent" -- it comes back sooner so recall keeps sharpening.
@@ -111,7 +114,7 @@ REVIEW_MIN_STALENESS = 5  # a sealed problem must be unseen this long to be revi
 
 MAX_OPERAND = 999
 # Two ranges multiply out fast, so the cap is on the finished pool rather than
-# on either range.  At three points per problem this is already a long hunt.
+# on either range.  At three right answers per problem this is already a long hunt.
 MAX_POOL_SIZE = 64
 
 # A problem is identified by the pair it is built from.
@@ -596,7 +599,7 @@ class Series:
                 problem.heat = min(problem.heat + HEAT_ON_SLOW, HEAT_MAX)
         else:
             problem.wrong += 1
-            problem.points = max(problem.points - WRONG_PENALTY, MIN_POINTS)
+            problem.points = MIN_POINTS
             problem.heat = min(problem.heat + HEAT_ON_MISS, HEAT_MAX)
             problem.relapse_due = None
             self.streak = 0

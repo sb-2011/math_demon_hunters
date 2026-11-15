@@ -22,7 +22,6 @@ from mathhunters.engine import (  # noqa: E402
     TIMER_DEFAULT_SECONDS,
     TIMER_MAX_SECONDS,
     TIMER_MIN_SECONDS,
-    WRONG_PENALTY,
     Series,
     SeriesError,
     choose_problem,
@@ -171,7 +170,7 @@ def test_correct_answer_adds_one_point():
     assert result["points"] == 1
 
 
-def test_wrong_answer_subtracts_two_points():
+def test_wrong_answer_wipes_the_run_of_right_ones():
     series = make()
     for _ in range(MASTERY_DEFAULT_TARGET):
         ask(series, (10, 4))
@@ -179,8 +178,17 @@ def test_wrong_answer_subtracts_two_points():
 
     result = ask(series, (10, 4), correct=False)
     assert result["correct"] is False
-    assert result["points"] == MASTERY_DEFAULT_TARGET - 2
-    assert result["delta"] == -2
+    assert result["points"] == 0, "they were not consecutive after all"
+    assert result["delta"] == -MASTERY_DEFAULT_TARGET
+
+
+@pytest.mark.parametrize("before", [0, 1, 2, 3])
+def test_a_miss_resets_from_wherever_the_problem_had_got_to(before):
+    series = make()
+    for _ in range(before):
+        ask(series, (10, 4))
+    ask(series, (10, 4), correct=False)
+    assert series.problems[10, 4].points == 0
 
 
 def test_points_never_drop_below_zero():
@@ -188,6 +196,17 @@ def test_points_never_drop_below_zero():
     for _ in range(4):
         ask(series, (10, 2), correct=False)
     assert series.problems[10, 2].points == 0
+
+
+def test_correcting_a_miss_starts_the_run_again_at_one():
+    """The forced re-ask is the first right answer of a new run, not a refund."""
+    series = make()
+    for _ in range(MASTERY_DEFAULT_TARGET):
+        ask(series, (10, 4))
+    ask(series, (10, 4), correct=False)
+    result = ask(series, (10, 4), retry=True)
+    assert result["corrected"] is True
+    assert result["points"] == 1
 
 
 def test_points_are_capped_at_the_mastery_target():
@@ -220,9 +239,9 @@ def test_mastery_needs_a_full_score_on_each_problem_even_after_a_miss():
             ask(series, (10, v))
     assert series.is_mastered
 
-    ask(series, (10, 0), correct=False)  # drops by the wrong-answer penalty
+    ask(series, (10, 0), correct=False)  # back to zero, the whole run gone
     assert not series.is_mastered
-    for _ in range(WRONG_PENALTY - 1):
+    for _ in range(MASTERY_DEFAULT_TARGET - 1):
         ask(series, (10, 0))
         assert not series.is_mastered
     ask(series, (10, 0))
@@ -237,7 +256,7 @@ def test_missing_a_mastered_problem_breaks_its_seal():
 
     result = ask(series, (10, 5), correct=False)
     assert result["seal_broken"] is True
-    assert series.problems[10, 5].points == MASTERY_DEFAULT_TARGET - WRONG_PENALTY
+    assert series.problems[10, 5].points == 0
     assert not series.problems[10, 5].mastered
 
 

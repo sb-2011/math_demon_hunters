@@ -21,7 +21,7 @@
   const state = {
     rules: {
       mastery_default_target: 3, mastery_min_target: 1, mastery_max_target: 10,
-      correct_points: 1, wrong_penalty: 2,
+      correct_points: 1,
       max_operand: 999, max_pool_size: 40,
       timer_default_seconds: 10, timer_min_seconds: 3, timer_max_seconds: 120,
     },
@@ -856,10 +856,10 @@
       foe.classList.add("rage");
       setTimeout(() => { equation.classList.remove("shake"); foe.classList.remove("rage"); }, 520);
       renderPips(result.points);
-      const lost = Math.abs(result.delta);
+      // A miss wipes the run of right answers rather than docking it, so the
+      // words say so; the pips emptying out is the rest of the message.
       const truth = `${result.text} = ${result.expected}`;
-      const penalty = lost ? `−${lost}` : "0";
-      let message = `${truth}  (${penalty})`;
+      let message = result.delta ? `${truth}  (back to 0)` : truth;
       if (result.timed_out) message = `${WORDS.timeUp} ${truth}`;
       else if (result.seal_broken) message = `${WORDS.unsealed} ${truth}`;
       // The same problem is about to come back, so say what to do with it.

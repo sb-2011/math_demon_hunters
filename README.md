@@ -117,7 +117,7 @@ pairs are dropped; the forge shows the count and the full list before you start.
 ### Scoring
 
 - Correct answer: **+1 point** on that problem
-- Wrong answer: **−2 points** on that problem
+- Wrong answer: that problem goes **back to 0**
 - Points never drop below **0** and never rise above the hunt's target
 - A problem is **sealed** at the target (**purified**, in the jewel hunt)
 - The series is **mastered** when every problem in the pool is sealed →
@@ -129,8 +129,11 @@ hunt's identity, so changing it reopens the same hunt at the new target and the
 points already earned carry over: raise it and there is more to do, lower it and
 whatever is already past it seals.
 
-Miss a sealed problem and the seal cracks: it drops by two and has to be earned
-back. Mastery means all of them are at the target *at the same time*.
+The points on a problem are a count of **right answers in a row**, so a wrong
+one wipes the run rather than denting it — they were not consecutive after all.
+Miss a sealed problem and the seal cracks all the way back to zero, and the
+target has to be earned again from scratch. Mastery means all of them are at the
+target *at the same time*.
 
 A missed problem is not swapped out for another one. The correct answer is shown
 and the *same problem comes straight back* — as many times as it takes — so every
@@ -210,7 +213,7 @@ Flip **Beat the clock** on the home screen to give each problem a countdown —
 10 seconds by default, adjustable from 3 to 120. A bar drains above the problem
 and turns magenta with an audible tick for the last three seconds.
 
-Letting the clock run out scores exactly like a wrong answer: **−2**, the correct
+Letting the clock run out scores exactly like a wrong answer: back to 0, the correct
 answer is shown, and the same problem comes back to be answered. That second go
 is **untimed** — fixing an answer isn't a speed test, and a countdown that kept
 expiring could never be answered right. The setting is a launch choice, not part
