@@ -107,6 +107,20 @@ def test_both_sides_can_be_ranges():
     ]
 
 
+def test_a_side_can_name_the_numbers_it_wants():
+    """Not every practice pool is a run: sometimes it is just the awkward ones."""
+    series = Series.create_sides([12, 15, 17], [8, 9])
+    assert series.pool_size == 6
+    assert series.label == "{12, 15, 17} − [8…9]"
+    assert series.id == "r12.15.17x8-9"
+    assert [p.text for p in series.ordered_problems()][:3] == ["12 − 8", "12 − 9", "15 − 8"]
+
+
+def test_named_numbers_drop_the_pairs_that_go_below_zero_too():
+    series = Series.create_sides([3, 9], [5])
+    assert [p.key for p in series.ordered_problems()] == [(9, 5)]
+
+
 def test_a_single_pair_is_a_pool_of_one():
     series = make(9, 9, 4, 4)
     assert series.pool_size == 1

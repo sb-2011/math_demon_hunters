@@ -14,12 +14,34 @@
   const MINUS = "−";
   const MAX_ANSWER_HINT = "allow answers below zero";
 
+  /**
+   * The numbers one side draws from: the list it names, or the run it spans.
+   * Mirrors engine.clean_side on the server — a side is a *set* of numbers, so
+   * repeats fold together and the order they were typed in says nothing.
+   */
+  function side(values, list, lo, hi) {
+    const given = Array.isArray(values[list])
+      ? values[list]
+      : run(values[lo], values[hi]);
+    return [...new Set(given)].sort((a, b) => a - b);
+  }
+
+  function run(lo, hi) {
+    const out = [];
+    for (let n = lo; n <= hi; n++) out.push(n);
+    return out;
+  }
+
+  const sides = (values) => [
+    side(values, "lefts", "m1", "m2"),
+    side(values, "rights", "s1", "s2"),
+  ];
+
   /** How a side reads in a pool count: subtraction drops pairs below zero. */
-  function count({ m1, m2, s1, s2, allow_negative }) {
-    if (allow_negative) return (m2 - m1 + 1) * (s2 - s1 + 1);
-    let total = 0;
-    for (let m = m1; m <= m2; m++) total += Math.max(0, Math.min(s2, m) - s1 + 1);
-    return total;
+  function count(values) {
+    const [lefts, rights] = sides(values);
+    if (values.allow_negative) return lefts.length * rights.length;
+    return lefts.reduce((total, m) => total + rights.filter((s) => s <= m).length, 0);
   }
 
   window.MathHunterGame = {
@@ -27,6 +49,7 @@
     glyph: MINUS,
     storage: "mdh", // localStorage namespace — kept from before there were two games
     negativeOption: true,
+    factorOption: false, // taking away backwards is not this trainer's lesson
     sideModes: { m: "one", s: "range" }, // the forge opens on "10 − [0…9]"
 
     words: {
@@ -57,31 +80,39 @@
       count,
 
       /** Every pair in the pool, in the order the hunt board shows them. */
-      pairs({ m1, m2, s1, s2, allow_negative }) {
+      pairs(values) {
+        const [lefts, rights] = sides(values);
         const pairs = [];
-        for (let m = m1; m <= m2; m++) {
-          for (let s = s1; s <= s2; s++) {
-            if (allow_negative || m >= s) pairs.push([m, s]);
+        for (const m of lefts) {
+          for (const s of rights) {
+            if (values.allow_negative || m >= s) pairs.push([m, s]);
           }
         }
         return pairs;
       },
 
-      /** What is wrong with these ranges, or null when nothing is. */
+      /** What is wrong with these numbers, or null when nothing is. */
       validate(values, rules) {
-        const { m1, m2, s1, s2 } = values;
         const max = rules.max_operand;
-        if ([m1, m2, s1, s2].some((n) => n < 0 || n > max)) {
+        // A side given as the two ends of a run has to read in that order.
+        if (values.m1 !== undefined && values.m1 > values.m2) {
+          return "The start numbers have to go from low to high.";
+        }
+        if (values.s1 !== undefined && values.s1 > values.s2) {
+          return "The take-away numbers have to go from low to high.";
+        }
+        const [lefts, rights] = sides(values);
+        if ([...lefts, ...rights].some((n) => !Number.isInteger(n) || n < 0 || n > max)) {
           return `Numbers must be between 0 and ${max}.`;
         }
-        if (m1 > m2) return "The start numbers have to go from low to high.";
-        if (s1 > s2) return "The take-away numbers have to go from low to high.";
+        if (!lefts.length) return "Pick at least one start number.";
+        if (!rights.length) return "Pick at least one take-away.";
         const total = count(values);
         if (total === 0) {
           return `Every pair there goes below zero — raise the start numbers, lower the take-aways, or ${MAX_ANSWER_HINT}.`;
         }
         if (total > rules.max_pool_size) {
-          return `Those ranges make ${total} problems — keep it to ${rules.max_pool_size} or fewer.`;
+          return `Those numbers make ${total} problems — keep it to ${rules.max_pool_size} or fewer.`;
         }
         return null;
       },

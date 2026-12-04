@@ -57,9 +57,10 @@
       <div class="sides">
         <div class="side" data-side="m" data-mode="one">
           <span class="side__title">How many groups</span>
-          <div class="side__modes" role="radiogroup" aria-label="How many groups: one number or a range">
+          <div class="side__modes" role="radiogroup" aria-label="How many groups: one number, a range, or picked-out numbers">
             <button type="button" class="side__mode side__mode--on" data-mode="one" role="radio" aria-checked="true">One number</button>
             <button type="button" class="side__mode" data-mode="range" role="radio" aria-checked="false">A range</button>
+            <button type="button" class="side__mode" data-mode="list" role="radio" aria-checked="false">Pick numbers</button>
           </div>
           <div class="side__fields">
             <label class="stepper" data-field="m1">
@@ -79,6 +80,13 @@
                 <button type="button" class="stepper__btn" data-step="1" aria-label="increase largest number of groups">+</button>
               </span>
             </label>
+            <label class="side__list" data-field="m-list">
+              <span class="side__list-label">Numbers</span>
+              <input id="input-m-list" class="side__list-input" type="text" inputmode="numeric"
+                     autocomplete="off" spellcheck="false" placeholder="4, 6, 7, 8"
+                     aria-label="the numbers of groups to practise" />
+              <small class="side__list-hint">type the ones to practise, separated by commas</small>
+            </label>
           </div>
         </div>
 
@@ -86,9 +94,10 @@
 
         <div class="side" data-side="s" data-mode="range">
           <span class="side__title">In each group</span>
-          <div class="side__modes" role="radiogroup" aria-label="In each group: one number or a range">
+          <div class="side__modes" role="radiogroup" aria-label="In each group: one number, a range, or picked-out numbers">
             <button type="button" class="side__mode" data-mode="one" role="radio" aria-checked="false">One number</button>
             <button type="button" class="side__mode side__mode--on" data-mode="range" role="radio" aria-checked="true">A range</button>
+            <button type="button" class="side__mode" data-mode="list" role="radio" aria-checked="false">Pick numbers</button>
           </div>
           <div class="side__fields">
             <label class="stepper" data-field="s1">
@@ -108,6 +117,13 @@
                 <button type="button" class="stepper__btn" data-step="1" aria-label="increase largest group size">+</button>
               </span>
             </label>
+            <label class="side__list" data-field="s-list">
+              <span class="side__list-label">Numbers</span>
+              <input id="input-s-list" class="side__list-input" type="text" inputmode="numeric"
+                     autocomplete="off" spellcheck="false" placeholder="4, 6, 7, 8"
+                     aria-label="the group sizes to practise" />
+              <small class="side__list-hint">type the ones to practise, separated by commas</small>
+            </label>
           </div>
         </div>
       </div>
@@ -126,6 +142,14 @@
             <button type="button" class="stepper__btn" data-step="-1" aria-label="fewer right answers per shard">−</button>
             <input id="input-target" class="stepper__input stepper__input--small" type="text" inputmode="numeric" value="3" aria-label="Right answers in a row to purify a shard" />
             <button type="button" class="stepper__btn" data-step="1" aria-label="more right answers per shard">+</button>
+          </span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="answer-mode-toggle" />
+          <span class="switch__track"><span class="switch__knob"></span></span>
+          <span class="switch__text">
+            <b>Hunt the missing factor</b>
+            <small>Instead of the product, the hunt hands over the product and one factor and asks for the other — <i>24 = 6 × ?</i> — and shows the same problem as a division underneath. This is how dividing is practised before it is called dividing</small>
           </span>
         </label>
         <label class="switch">
@@ -259,9 +283,9 @@
       <div class="pips" id="pips" aria-label="Points on this problem"></div>
       <div class="equation">
         <span class="equation__a" id="eq-left">3</span>
-        <span class="equation__op">×</span>
+        <span class="equation__op" id="eq-op">×</span>
         <span class="equation__b" id="eq-right">4</span>
-        <span class="equation__eq">=</span>
+        <span class="equation__eq" id="eq-sign">=</span>
         <input id="answer" class="equation__input" type="text" inputmode="none" autocomplete="off"
                spellcheck="false" maxlength="4" placeholder="?" aria-label="Your answer" />
       </div>
@@ -274,6 +298,14 @@
         <div class="strat__picture" id="strat-picture"></div>
         <div class="strat__steps" id="strat-steps"></div>
         <p class="strat__sum" id="strat-sum"></p>
+      </section>
+
+      <!-- Shown only while the hunt is after a missing factor: the very same
+           problem, written as the division it really is. -->
+      <section id="division" class="divide" hidden>
+        <h3 class="divide__title">⟡ THE SAME PROBLEM, DIVIDED ⟡</h3>
+        <p class="divide__eq" id="division-eq"></p>
+        <p class="divide__note">Sharing the shards out is the same question as asking how many piles there are — this is division.</p>
       </section>
 
       <div class="keypad" id="keypad">

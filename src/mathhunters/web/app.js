@@ -18,6 +18,22 @@
   /** Preferences are namespaced, so the two trainers never read each other's. */
   const pref = (name) => `${GAME.storage}-${name}`;
 
+  /** The two ways a problem can be asked; see engine.ANSWER_MODES. */
+  const PRODUCT = "product";
+  const FACTOR = "factor";
+
+  /**
+   * The numbers in a typed-out side. Anything that is not a digit separates, so
+   * "4, 6, 7, 8", "[4 6 7 8]" and "4-6-7-8" all name the same four numbers.
+   */
+  const parseList = (text) => (String(text || "").match(/\d+/g) || []).map(Number);
+
+  /** A remembered list, or ``fallback`` when there is nothing usable saved. */
+  function readList(saved, fallback) {
+    const values = parseList(saved);
+    return values.length ? values : fallback;
+  }
+
   const state = {
     rules: {
       mastery_default_target: 3, mastery_min_target: 1, mastery_max_target: 10,
@@ -30,8 +46,18 @@
     pack: null, // name of the selected image pack
     history: [],
     series: null,
-    // Each side of the problem is either one number or a range.
+    // Each side of the problem is one number, a range, or a picked-out list.
     modes: { ...GAME.sideModes },
+    // What a side set to "pick numbers" holds, remembered between hunts.
+    lists: {
+      m: readList(localStorage.getItem(pref("list-m")), [4, 6, 7, 8]),
+      s: readList(localStorage.getItem(pref("list-s")), [4, 6, 7, 8]),
+    },
+    // Which part of the pair is asked for: the result, or the missing factor.
+    answerMode:
+      GAME.factorOption && localStorage.getItem(pref("answer-mode")) === FACTOR
+        ? FACTOR
+        : PRODUCT,
     allowNegative: localStorage.getItem(pref("negative")) === "on",
     strategyOn: localStorage.getItem(pref("strategy")) !== "off",
     // Right answers in a row that seal one problem — the forge's setting, which
@@ -169,8 +195,8 @@
   /* ------------------------------- home --------------------------------- */
 
   const inputs = {
-    m1: $("input-m1"), m2: $("input-m2"),
-    s1: $("input-s1"), s2: $("input-s2"),
+    m1: $("input-m1"), m2: $("input-m2"), mList: $("input-m-list"),
+    s1: $("input-s1"), s2: $("input-s2"), sList: $("input-s-list"),
   };
 
   const num = (el) => {
@@ -178,18 +204,41 @@
     return Number.isFinite(v) ? v : 0;
   };
 
-  /** The [low, high] one side covers — a side set to one number covers just it. */
+  /** The [low, high] one side spans — a side set to one number spans just it. */
   function sideRange(side) {
     const from = num(inputs[side + "1"]);
     return [from, state.modes[side] === "one" ? from : num(inputs[side + "2"])];
   }
 
+  /** A side is a set of numbers: no repeats, and always in reading order. */
+  const tidy = (values) => [...new Set(values)].sort((a, b) => a - b);
+
+  /** Every number one side draws from, in the order it is read out. */
+  function sideValues(side) {
+    if (state.modes[side] === "list") return tidy(state.lists[side]);
+    const [low, high] = sideRange(side);
+    const values = [];
+    for (let n = low; n <= high; n++) values.push(n);
+    return values;
+  }
+
   function readForge() {
-    const [m1, m2] = sideRange("m");
-    const [s1, s2] = sideRange("s");
+    const lefts = sideValues("m");
+    const rights = sideValues("s");
+    // A side spanning a range sends its ends too, so one typed backwards can be
+    // complained about in those words rather than as an empty side; a side that
+    // names its numbers has no ends to speak of.  See GAME.pool.validate.
+    const ends = (side, lo, hi) => {
+      if (state.modes[side] === "list") return {};
+      const [low, high] = sideRange(side);
+      return { [lo]: low, [hi]: high };
+    };
     return {
-      m1, m2, s1, s2,
+      lefts, rights,
+      ...ends("m", "m1", "m2"),
+      ...ends("s", "s1", "s2"),
       allow_negative: state.allowNegative,
+      answer_mode: state.answerMode,
       mastery_target: state.masteryTarget,
       timer_enabled: state.timerEnabled,
       timer_seconds: state.timerSeconds,
@@ -236,13 +285,21 @@
   const poolPairs = (values) => GAME.pool.pairs(values);
   const validateForge = (values) => GAME.pool.validate(values, state.rules);
 
-  /** How a side reads in a label: one number, or a span. */
-  const span = (low, high) => (low === high ? String(low) : `[${low}…${high}]`);
+  /**
+   * How a side reads in a label, the same three ways engine._span writes it:
+   * one number, an unbroken run, or the numbers it names.
+   */
+  function span(values) {
+    if (!values.length) return "—";
+    if (values.length === 1) return String(values[0]);
+    const run = values[values.length - 1] - values[0] === values.length - 1;
+    return run ? `[${values[0]}…${values[values.length - 1]}]` : `{${values.join(", ")}}`;
+  }
 
   const problemText = (m, s) => `${m} ${GAME.glyph} ${s}`;
 
-  function forgeLabel({ m1, m2, s1, s2 }) {
-    return `${span(m1, m2)} ${GAME.glyph} ${span(s1, s2)}`;
+  function forgeLabel({ lefts, rights }) {
+    return `${span(lefts)} ${GAME.glyph} ${span(rights)}`;
   }
 
   function setSideMode(side, mode) {
@@ -261,6 +318,29 @@
     renderPreview();
   }
 
+  /** Point a side at the numbers it should draw from, and remember them. */
+  function setSideList(side, values, retype = true) {
+    state.lists[side] = values;
+    localStorage.setItem(pref(`list-${side}`), values.join(","));
+    // While the field is being typed into, leave the text exactly as typed —
+    // rewriting it under the cursor would fight whoever is typing.
+    if (retype) inputs[side === "m" ? "mList" : "sList"].value = values.join(", ");
+    renderPreview();
+  }
+
+  /**
+   * Point the forge at which part of the pair is asked for.  Only a trainer
+   * whose operation can be read backwards has the other mode to offer.
+   */
+  function setAnswerMode(mode) {
+    if (!GAME.factorOption) return;
+    state.answerMode = mode === FACTOR ? FACTOR : PRODUCT;
+    localStorage.setItem(pref("answer-mode"), state.answerMode);
+    const toggle = $("answer-mode-toggle");
+    if (toggle) toggle.checked = state.answerMode === FACTOR;
+    renderPreview();
+  }
+
   /** Only some trainers have anything below zero to allow. */
   function setAllowNegative(on) {
     if (!GAME.negativeOption) return;
@@ -270,13 +350,27 @@
     renderPreview();
   }
 
+  /** Which of the three side modes a set of numbers is: one, a run, or a list. */
+  function shapeOf(values) {
+    if (values.length === 1) return "one";
+    return values[values.length - 1] - values[0] === values.length - 1 ? "range" : "list";
+  }
+
   /** Put the forge back into the shape of the hunt that just opened. */
   function applyForge(s) {
-    inputs.m1.value = s.m1; inputs.m2.value = s.m2;
-    inputs.s1.value = s.s1; inputs.s2.value = s.s2;
-    setSideMode("m", s.m1 === s.m2 ? "one" : "range");
-    setSideMode("s", s.s1 === s.s2 ? "one" : "range");
+    const show = (side, values) => {
+      const mode = shapeOf(values);
+      if (mode === "list") setSideList(side, values);
+      else {
+        inputs[side + "1"].value = values[0];
+        inputs[side + "2"].value = values[values.length - 1];
+      }
+      setSideMode(side, mode);
+    };
+    show("m", s.lefts);
+    show("s", s.rights);
     setAllowNegative(s.allow_negative);
+    setAnswerMode(s.answer_mode);
     // Resuming a hunt from the history runs it at its own seal target, so the
     // forge picks that up rather than overwriting it next time.
     setMasteryTarget(s.mastery_target);
@@ -468,14 +562,14 @@
     renderCracks(s);
     renderBoard(s);
     renderStrategy(s.question);
+    renderTranslation(s.question);
 
     // A miss keeps the same problem up for another try — mark it so the second
     // go does not look like a brand-new question.
     $("answer").closest(".equation").classList.toggle("equation--retry", !!s.retrying);
 
     if (s.question) {
-      $("eq-left").textContent = s.question.left;
-      $("eq-right").textContent = s.question.right;
+      renderEquation(s.question);
       renderPips(s.question.points);
       renderPackCard(s.question);
       $("answer").value = "";
@@ -484,6 +578,40 @@
     } else {
       stopClock();
     }
+  }
+
+  /**
+   * Lay the question out in the four cells before the answer box.  The server
+   * says what goes in them, so the plain reading (``3 × 7 =``) and a blanked-out
+   * operand (``21 = 3 ×``) are the same code here.
+   */
+  function renderEquation(question) {
+    const parts = question.parts || [question.left, GAME.glyph, question.right, "="];
+    $("eq-left").textContent = parts[0];
+    $("eq-op").textContent = parts[1];
+    $("eq-right").textContent = parts[2];
+    $("eq-sign").textContent = parts[3];
+    $("answer").setAttribute("aria-label", `Your answer for ${question.text}`);
+  }
+
+  /**
+   * The same problem written with the operation that undoes this one, where
+   * that reads: ``21 = 3 × ?`` is a division problem in disguise, and seeing it
+   * both ways round is the whole point of hunting a missing factor.
+   */
+  function renderTranslation(question) {
+    const panel = $("division");
+    if (!panel) return;  // only a trainer that can be read backwards has one
+    const line = question && question.translation;
+    panel.hidden = !line;
+    if (line) $("division-eq").textContent = line;
+  }
+
+  /** Fill the answer into the division line — after a miss, so it teaches. */
+  function revealTranslation(result) {
+    const panel = $("division");
+    if (!panel || panel.hidden || !result.translation) return;
+    $("division-eq").textContent = result.translation.replace(/\?\s*$/, result.expected);
   }
 
   /** Swap in this problem's picture, or fall back to the drawn foe. */
@@ -525,6 +653,11 @@
    */
   function strategyDue(question) {
     if (!state.strategyOn || !question) return false;
+    // Every strategy here breaks the problem up into parts that add to the
+    // *result*, which is not what a missing-factor hunt is asking for — drawing
+    // one would be working out a number the kid is not being asked for.  The
+    // division translation is that hunt's help instead.
+    if (state.series && state.series.answer_mode === FACTOR) return false;
     const cutoff = state.series
       ? state.series.strategy_cutoff
       : strategyCutoff(state.masteryTarget);
@@ -817,7 +950,11 @@
         // Hold the feedback on screen before moving on; longer for a miss, so
         // there is time to read the correct answer — longer again when there
         // is a worked-out picture to take in with it.
-        const worked = !data.result.correct && revealStrategy();
+        let worked = false;
+        if (!data.result.correct) {
+          revealTranslation(data.result);
+          worked = revealStrategy();
+        }
         const pause = data.result.correct ? 620 : worked ? 2600 : 1500;
         setTimeout(() => { renderPlay(); focusAnswer(); state.busy = false; }, pause);
         return;
@@ -858,7 +995,7 @@
       renderPips(result.points);
       // A miss wipes the run of right answers rather than docking it, so the
       // words say so; the pips emptying out is the rest of the message.
-      const truth = `${result.text} = ${result.expected}`;
+      const truth = result.statement || `${result.text} = ${result.expected}`;
       let message = result.delta ? `${truth}  (back to 0)` : truth;
       if (result.timed_out) message = `${WORDS.timeUp} ${truth}`;
       else if (result.seal_broken) message = `${WORDS.unsealed} ${truth}`;
@@ -1070,11 +1207,29 @@
   /* ------------------------------ wiring -------------------------------- */
 
   function wire() {
-    // Each side: one number, or a range.
+    // Each side: one number, a range, or the numbers it names.
     for (const box of document.querySelectorAll(".side")) {
       for (const btn of box.querySelectorAll(".side__mode")) {
         btn.addEventListener("click", () => { setSideMode(box.dataset.side, btn.dataset.mode); sfx("key"); });
       }
+    }
+
+    // Picked-out numbers: typed in as "4, 6, 7, 8", and tidied up on the way out.
+    for (const side of ["m", "s"]) {
+      const field = inputs[side === "m" ? "mList" : "sList"];
+      field.value = state.lists[side].join(", ");
+      field.addEventListener("input", () => setSideList(side, parseList(field.value), false));
+      field.addEventListener("blur", () => setSideList(side, tidy(state.lists[side])));
+    }
+
+    // Which part of the pair is asked for — only on a trainer that has both.
+    const answerModeToggle = $("answer-mode-toggle");
+    if (answerModeToggle) {
+      answerModeToggle.checked = state.answerMode === FACTOR;
+      answerModeToggle.addEventListener("change", () => {
+        setAnswerMode(answerModeToggle.checked ? FACTOR : PRODUCT);
+        sfx("key");
+      });
     }
 
     // Strategy pictures: on by default, and only ever shown for a problem
@@ -1249,6 +1404,7 @@
     }
     setSideMode("m", state.modes.m);
     setSideMode("s", state.modes.s);
+    setAnswerMode(state.answerMode);
   }
 
   boot();

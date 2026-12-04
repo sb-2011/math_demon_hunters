@@ -105,14 +105,58 @@ for (const game of GAMES) {
     config.pool.count(shape(2, 6, 1, 5)) <= RULES.max_pool_size
   );
 
+  /* --- a side that names its numbers rather than spanning a run ------ */
+
+  const picked = (lefts, rights, extra = {}) => ({ lefts, rights, ...extra });
+
+  check(
+    `${game}: a side can name the numbers it wants`,
+    config.pool.pairs(picked([4, 7], [2])).join("|") === "4,2|7,2"
+  );
+  check(
+    `${game}: a named side is a set — order and repeats say nothing`,
+    config.pool.pairs(picked([7, 4, 4], [2, 2])).join("|") ===
+      config.pool.pairs(picked([4, 7], [2])).join("|")
+  );
+  check(
+    `${game}: the pool it counts is the pool it lists, named numbers too`,
+    config.pool.count(picked([4, 6, 9], [1, 3])) ===
+      config.pool.pairs(picked([4, 6, 9], [1, 3])).length
+  );
+  check(`${game}: a side naming no numbers at all is refused`, !ok(picked([], [2])));
+  check(`${game}: named numbers past the operand cap are refused`, !ok(picked([4, 1000], [2])));
+  check(`${game}: a sensible hunt over named numbers is accepted`, ok(picked([4, 6, 7, 8], [7])));
+
   if (game === "subtraction") {
     check("subtraction: pairs below zero are left out", config.pool.count(shape(0, 3, 5, 9)) === 0);
     check("subtraction: a pool of only below-zero pairs is refused", !ok(shape(0, 3, 5, 9)));
     check("subtraction: below-zero pairs are kept when asked for", ok(shape(0, 3, 5, 9, true)));
+    check(
+      "subtraction: named numbers drop below-zero pairs too",
+      config.pool.count(picked([3, 9], [5])) === 1
+    );
   } else {
     check("multiplication: every pair is kept", config.pool.count(shape(2, 4, 0, 3)) === 12);
     check("multiplication: answers past the pad are refused", !ok(shape(30, 30, 40, 40)));
     check("multiplication: the biggest typeable answer is allowed", ok(shape(9, 9, 111, 111)));
+    check(
+      "multiplication: named numbers whose product runs off the pad are refused",
+      !ok(picked([3, 30], [2, 40]))
+    );
+    // Hunting a missing factor: 0 = 0 × anything, so there is nothing to find.
+    const factor = { answer_mode: "factor" };
+    check(
+      "multiplication: a missing-factor hunt over 0 groups is refused",
+      !ok(picked([0, 2], [1, 2], factor))
+    );
+    check(
+      "multiplication: a missing-factor hunt without 0 groups is fine",
+      ok(picked([6], [1, 2, 3, 4], factor))
+    );
+    check(
+      "multiplication: 0 groups is only a problem when the factor is what is asked for",
+      ok(picked([0, 2], [1, 2]))
+    );
   }
 }
 
@@ -120,8 +164,15 @@ for (const game of GAMES) {
 
 // app.js finds elements by id.  A skin missing one would only show up as a
 // broken page, so check the ids it uses against both index.html files.  A few
-// are optional: only some trainers have anything below zero to allow.
-const OPTIONAL_IDS = new Set(["negative-toggle"]);
+// are optional, because only some trainers have the thing they are for: anything
+// below zero to allow, or an operation that can be read backwards so a problem
+// can ask for a missing operand and be shown the inverse of itself.
+const OPTIONAL_IDS = new Set([
+  "negative-toggle",
+  "answer-mode-toggle",
+  "division",
+  "division-eq",
+]);
 
 const ids = used(/\$\("([a-z0-9-]+)"\)/g);
 check("app.js reaches for elements by id", ids.length > 20);

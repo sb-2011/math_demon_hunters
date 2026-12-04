@@ -5,23 +5,32 @@ multiplication (Math Jewel Hunters).  Everything here is the same for both
 except the handful of things gathered in ``Operation`` below: what a pair works
 out to, which pairs belong in the pool, and how a problem reads.
 
-A *series* is a range on each side of the operation:
+A *series* is a set of numbers on each side of the operation:
 
-  * left range  ``[m1, m2]`` -- the numbers started from, or the group counts
-  * right range ``[s1, s2]`` -- the numbers taken away, or the group sizes
+  * ``lefts``  -- the numbers started from, or the group counts
+  * ``rights`` -- the numbers taken away, or the group sizes
 
-The pool is every pair drawn from the two ranges.  A side pinned to a single
-number is just a range of width one, so the classic shapes still work:
+The pool is every pair drawn from the two sides.  A side is any set of whole
+numbers: one number, an unbroken run, or a hand-picked list of the ones that
+need the work -- so all of these are ordinary shapes:
 
-  * ``10…10 − 0…9``  -> 10-0, 10-1, … 10-9   (one start number)
-  * ``5…12 − 3…3``   -> 5-3, 6-3, … 12-3     (one take-away)
-  * ``10…12 − 0…4``  -> 10-0 … 12-4          (both sides sweep)
-  * ``3…3 × 1…10``   -> 3×1, 3×2, … 3×10     (the three times table)
+  * ``10 − [0…9]``        -> 10-0, 10-1, … 10-9   (one start number)
+  * ``[5…12] − 3``        -> 5-3, 6-3, … 12-3     (one take-away)
+  * ``[10…12] − [0…4]``   -> 10-0 … 12-4          (both sides sweep)
+  * ``3 × [1…10]``        -> 3×1, 3×2, … 3×10     (the three times table)
+  * ``{4, 6, 7, 8} × 7``  -> 4×7, 6×7, 7×7, 8×7  (just the awkward ones)
 
 Pairs that would go below zero are dropped from a subtraction pool unless
 ``allow_negative`` is set, so a wide pool stays inside what a kid has actually
 been taught.  Multiplication keeps every pair -- none of them go anywhere
-awkward -- but the ranges may not reach past what the answer pad can hold.
+awkward -- but the numbers may not reach past what the answer pad can hold.
+
+Which part of the pair is blanked out is the series' ``answer_mode``:
+
+  * ``product`` -- the plain reading, ``3 × 7 = ?``
+  * ``factor``  -- the result and the left number are given and the right one is
+    the answer, ``21 = 3 × ?``, which is a division problem in multiplication
+    clothing.  Only an operation that names an inverse offers it.
 
 Each problem carries a count of right answers in a row, in
 ``[0, series.mastery_target]``:
@@ -57,6 +66,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -119,9 +129,20 @@ MAX_POOL_SIZE = 64
 
 # A problem is identified by the pair it is built from.
 ProblemKey = tuple[int, int]
+# One side of the operation: the numbers it draws from, in reading order.
+Side = tuple[int, ...]
 
 MINUS = "−"  # typographic minus, so "10 − 4" lines up nicely
 TIMES = "×"  # multiplication sign, never a lowercase x
+DIVIDE = "÷"  # division sign, for reading a missing factor the other way
+BLANK = "?"  # what stands in the question where the answer goes
+
+# --- Answer modes ------------------------------------------------------------
+
+# Which part of the pair the kid supplies.
+ANSWER_PRODUCT = "product"  # the plain reading: 3 × 7 = ?
+ANSWER_FACTOR = "factor"  # the result and the left number given: 21 = 3 × ?
+ANSWER_MODES = (ANSWER_PRODUCT, ANSWER_FACTOR)
 
 
 class SeriesError(ValueError):
@@ -141,6 +162,10 @@ class Operation:
     ``id`` is what a saved hunt records, ``id_prefix`` opens its hunt id so the
     two trainers can never read each other's saves by accident, and ``labels``
     supply the wording for complaints about the forge.
+
+    ``inverse_glyph`` is the sign of the operation that undoes this one.  Naming
+    one is what makes ``factor`` mode available: an operation that can be read
+    backwards can blank out an operand instead of the result.
     """
 
     id: str
@@ -149,20 +174,71 @@ class Operation:
     labels: dict[str, str]
     order_errors: tuple[str, str]  # "low to high" complaints, m side then s side
     supports_negative: bool = False
+    inverse_glyph: str | None = None
+
+    # -- what a pair works out to -------------------------------------------
 
     def expected(self, m: int, s: int) -> int:
+        """What the operation itself makes of the pair."""
         raise NotImplementedError
 
     def in_pool(self, m: int, s: int, allow_negative: bool) -> bool:
         """Is this pair one a kid should be asked?"""
         return True
 
-    def pool_size(self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool) -> int:
-        """Size of the pool without building it -- ranges multiply out fast."""
-        return (m2 - m1 + 1) * (s2 - s1 + 1)
+    def pool_size(self, lefts: Side, rights: Side, allow_negative: bool) -> int:
+        """Size of the pool without building it -- sides multiply out fast."""
+        return len(lefts) * len(rights)
 
-    def check_ranges(self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool) -> None:
+    def check_pool(self, lefts: Side, rights: Side, allow_negative: bool, mode: str) -> None:
         """Raise ``SeriesError`` for limits that are this operation's own."""
+
+    # -- how a problem is asked ---------------------------------------------
+
+    @property
+    def supports_factor(self) -> bool:
+        """Can a problem here blank out an operand instead of the result?"""
+        return self.inverse_glyph is not None
+
+    def mode(self, answer_mode: Any) -> str:
+        """The answer mode this operation will actually run, whatever is asked."""
+        if answer_mode == ANSWER_FACTOR and self.supports_factor:
+            return ANSWER_FACTOR
+        return ANSWER_PRODUCT
+
+    def answer_for(self, m: int, s: int, mode: str = ANSWER_PRODUCT) -> int:
+        """What has to be typed in: the result, or the operand left blank."""
+        return s if self.mode(mode) == ANSWER_FACTOR else self.expected(m, s)
+
+    def parts(self, m: int, s: int, mode: str = ANSWER_PRODUCT) -> list[str]:
+        """The four cells of the equation before the box, left to right.
+
+        ``3 × 7 =`` in the plain reading; ``21 = 3 ×`` when the right operand is
+        the one being asked for.
+        """
+        if self.mode(mode) == ANSWER_FACTOR:
+            return [str(self.expected(m, s)), "=", str(m), self.glyph]
+        return [str(m), self.glyph, str(s), "="]
+
+    def question_text(self, m: int, s: int, mode: str = ANSWER_PRODUCT) -> str:
+        """How the problem reads with the answer still blank."""
+        if self.mode(mode) == ANSWER_FACTOR:
+            return " ".join(self.parts(m, s, mode) + [BLANK])
+        return f"{m} {self.glyph} {s}"
+
+    def statement(self, m: int, s: int, mode: str = ANSWER_PRODUCT) -> str:
+        """The whole truth of the pair, answer and all."""
+        return " ".join(self.parts(m, s, mode) + [str(self.answer_for(m, s, mode))])
+
+    def translation(self, m: int, s: int, mode: str = ANSWER_PRODUCT) -> str | None:
+        """The same problem written with the inverse operation, if that reads.
+
+        A missing factor *is* a division, so saying so out loud is the point of
+        the mode: ``21 = 3 × ?`` is ``21 ÷ 3 = ?``.
+        """
+        if self.mode(mode) != ANSWER_FACTOR:
+            return None
+        return f"{self.expected(m, s)} {self.inverse_glyph} {m} = {BLANK}"
 
 
 class _Subtraction(Operation):
@@ -172,13 +248,13 @@ class _Subtraction(Operation):
     def in_pool(self, m: int, s: int, allow_negative: bool) -> bool:
         return allow_negative or m >= s
 
-    def pool_size(self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool) -> int:
+    def pool_size(self, lefts: Side, rights: Side, allow_negative: bool) -> int:
         if allow_negative:
-            return super().pool_size(m1, m2, s1, s2, allow_negative)
-        return sum(max(0, min(s2, m) - s1 + 1) for m in range(m1, m2 + 1))
+            return super().pool_size(lefts, rights, allow_negative)
+        return sum(sum(1 for s in rights if s <= m) for m in lefts)
 
-    def check_ranges(self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool) -> None:
-        if self.pool_size(m1, m2, s1, s2, allow_negative) == 0:
+    def check_pool(self, lefts: Side, rights: Side, allow_negative: bool, mode: str) -> None:
+        if self.pool_size(lefts, rights, allow_negative) == 0:
             raise SeriesError(
                 "every pair there goes below zero — raise the start numbers, "
                 "lower the take-aways, or allow answers below zero"
@@ -189,14 +265,22 @@ class _Multiplication(Operation):
     def expected(self, m: int, s: int) -> int:
         return m * s
 
-    def check_ranges(self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool) -> None:
+    def check_pool(self, lefts: Side, rights: Side, allow_negative: bool, mode: str) -> None:
         # The answer pad holds three digits, so a hunt whose biggest product runs
         # past that would contain problems that literally cannot be answered.
+        m2, s2 = max(lefts), max(rights)
         biggest = m2 * s2
         if biggest > MAX_OPERAND:
             raise SeriesError(
                 f"{m2} {self.glyph} {s2} is {biggest}, past the {MAX_OPERAND} the answer "
-                "pad holds — lower the ranges"
+                "pad holds — lower the numbers"
+            )
+        # ``0 = 0 × ?`` has every number for an answer, and reads as a division
+        # by zero besides.  There is nothing to practise there.
+        if self.mode(mode) == ANSWER_FACTOR and 0 in lefts:
+            raise SeriesError(
+                "0 groups cannot be hunted for a missing factor — every answer "
+                "would be right; drop the 0 or answer the product instead"
             )
 
 
@@ -231,6 +315,8 @@ MULTIPLICATION = _Multiplication(
         "the number of groups must go from low to high",
         "the group sizes must go from low to high",
     ),
+    # Dividing is multiplying read backwards, which is what factor mode drills.
+    inverse_glyph=DIVIDE,
 )
 
 OPERATIONS: dict[str, Operation] = {SUB: SUBTRACTION, MUL: MULTIPLICATION}
@@ -259,10 +345,11 @@ class ProblemState:
     relapse_due: int | None = None
     fastest_ms: int | None = None
     last_ms: int | None = None
-    # Which operation this pair is read under, and how many points seal it.  The
-    # series it belongs to sets both; neither is saved on the problem, since the
-    # series already records them.
+    # Which operation this pair is read under, which part of it is asked for, and
+    # how many points seal it.  The series it belongs to sets all three; none of
+    # them are saved on the problem, since the series already records them.
     rules: Operation = field(default=SUBTRACTION, repr=False, compare=False)
+    mode: str = field(default=ANSWER_PRODUCT, repr=False, compare=False)
     target: int = field(default=MASTERY_DEFAULT_TARGET, repr=False, compare=False)
 
     @property
@@ -271,11 +358,28 @@ class ProblemState:
 
     @property
     def expected(self) -> int:
-        return self.rules.expected(self.m, self.s)
+        """The number that has to be typed in to get this one right."""
+        return self.rules.answer_for(self.m, self.s, self.mode)
 
     @property
     def text(self) -> str:
-        return f"{self.m} {self.rules.glyph} {self.s}"
+        """How the problem reads on screen, with the answer still blank."""
+        return self.rules.question_text(self.m, self.s, self.mode)
+
+    @property
+    def parts(self) -> list[str]:
+        """The cells of the equation before the answer box."""
+        return self.rules.parts(self.m, self.s, self.mode)
+
+    @property
+    def statement(self) -> str:
+        """The problem written out in full, answer included."""
+        return self.rules.statement(self.m, self.s, self.mode)
+
+    @property
+    def translation(self) -> str | None:
+        """The same problem under the inverse operation, where that reads."""
+        return self.rules.translation(self.m, self.s, self.mode)
 
     @property
     def mastered(self) -> bool:
@@ -320,14 +424,15 @@ class ProblemState:
 
 @dataclass
 class Series:
-    """One practice pool: a range on the left against a range on the right."""
+    """One practice pool: a set of numbers on each side of the operation."""
 
-    m1: int
-    m2: int
-    s1: int
-    s2: int
+    lefts: Side
+    rights: Side
     allow_negative: bool = False
     op: str = SUB  # which operation this hunt practises
+    # Which part of a pair the kid supplies; an operation that cannot be read
+    # backwards only ever runs ``product``.
+    answer_mode: str = ANSWER_PRODUCT
     problems: dict[ProblemKey, ProblemState] = field(default_factory=dict)
     # Right answers in a row needed to seal one problem.  Set when the hunt is
     # opened; use ``retarget`` to change it on a hunt that already has progress.
@@ -358,15 +463,22 @@ class Series:
 
     @staticmethod
     def make_id(
-        m1: int, m2: int, s1: int, s2: int, allow_negative: bool = False, op: str = SUB
+        lefts: Side,
+        rights: Side,
+        allow_negative: bool = False,
+        op: str = SUB,
+        answer_mode: str = ANSWER_PRODUCT,
     ) -> str:
-        # Allowing negatives changes which pairs are in the pool, so it belongs
-        # in the identity; the countdown, which changes nothing about the pool,
-        # does not.  The leading letter is the operation's, so a subtraction hunt
-        # and a multiplication hunt over the same ranges never collide.
+        # Allowing negatives changes which pairs are in the pool and the answer
+        # mode changes what is asked of them, so both belong in the identity; the
+        # countdown and the seal target, which change neither, do not.  The
+        # leading letter is the operation's, so a subtraction hunt and a
+        # multiplication hunt over the same numbers never collide.
+        rules = operation(op)
         return (
-            f"{operation(op).id_prefix}{m1}-{m2}x{s1}-{s2}"
+            f"{rules.id_prefix}{_side_id(lefts)}x{_side_id(rights)}"
             + ("-neg" if allow_negative else "")
+            + ("-div" if rules.mode(answer_mode) == ANSWER_FACTOR else "")
         )
 
     @property
@@ -374,12 +486,38 @@ class Series:
         return operation(self.op)
 
     @property
+    def mode(self) -> str:
+        """The answer mode actually in force, whatever was asked for."""
+        return self.operation.mode(self.answer_mode)
+
+    @property
     def id(self) -> str:
-        return self.make_id(self.m1, self.m2, self.s1, self.s2, self.allow_negative, self.op)
+        return self.make_id(
+            self.lefts, self.rights, self.allow_negative, self.op, self.answer_mode
+        )
 
     @property
     def label(self) -> str:
-        return f"{_span(self.m1, self.m2)} {self.operation.glyph} {_span(self.s1, self.s2)}"
+        shape = f"{_span(self.lefts)} {self.operation.glyph} {_span(self.rights)}"
+        return f"{shape} · find the factor" if self.mode == ANSWER_FACTOR else shape
+
+    # The widest side a hunt can be described by: its ends.  Kept because a
+    # saved hunt still records its sides this way when they are unbroken runs.
+    @property
+    def m1(self) -> int:
+        return min(self.lefts)
+
+    @property
+    def m2(self) -> int:
+        return max(self.lefts)
+
+    @property
+    def s1(self) -> int:
+        return min(self.rights)
+
+    @property
+    def s2(self) -> int:
+        return max(self.rights)
 
     @classmethod
     def create(
@@ -391,22 +529,48 @@ class Series:
         allow_negative: bool = False,
         op: str = SUB,
         mastery_target: int = MASTERY_DEFAULT_TARGET,
+        answer_mode: str = ANSWER_PRODUCT,
     ) -> "Series":
+        """A hunt over two unbroken runs, ``[m1…m2]`` against ``[s1…s2]``."""
+        rules = operation(op)
+        validate_ranges(m1, m2, s1, s2, op=rules)
+        return cls.create_sides(
+            range(m1, m2 + 1),
+            range(s1, s2 + 1),
+            allow_negative=allow_negative,
+            op=op,
+            mastery_target=mastery_target,
+            answer_mode=answer_mode,
+        )
+
+    @classmethod
+    def create_sides(
+        cls,
+        lefts: Any,
+        rights: Any,
+        allow_negative: bool = False,
+        op: str = SUB,
+        mastery_target: int = MASTERY_DEFAULT_TARGET,
+        answer_mode: str = ANSWER_PRODUCT,
+    ) -> "Series":
+        """A hunt over whatever numbers each side names."""
         rules = operation(op)
         allow_negative = allow_negative and rules.supports_negative
-        validate_series(m1, m2, s1, s2, allow_negative, op=rules)
+        mode = rules.mode(answer_mode)
+        lefts = clean_side(lefts, rules.labels["m1"])
+        rights = clean_side(rights, rules.labels["s1"])
+        validate_series(lefts, rights, allow_negative, op=rules, answer_mode=mode)
         target = clamp_mastery_target(mastery_target)
         series = cls(
-            m1=m1,
-            m2=m2,
-            s1=s1,
-            s2=s2,
+            lefts=lefts,
+            rights=rights,
             allow_negative=allow_negative,
             op=rules.id,
+            answer_mode=mode,
             mastery_target=target,
         )
         series.problems = {
-            key: ProblemState(m=key[0], s=key[1], rules=rules, target=target)
+            key: ProblemState(m=key[0], s=key[1], rules=rules, mode=mode, target=target)
             for key in series.pool_keys()
         }
         return series
@@ -415,13 +579,14 @@ class Series:
 
     def pool_keys(self) -> list[ProblemKey]:
         """Every pair this series practises, in reading order."""
-        return build_pool(self.m1, self.m2, self.s1, self.s2, self.allow_negative, op=self.op)
+        return build_pool(self.lefts, self.rights, self.allow_negative, op=self.op)
 
     def expected(self, key: ProblemKey) -> int:
-        return self.operation.expected(*key)
+        """What has to be typed in to answer that pair under this hunt's mode."""
+        return self.operation.answer_for(*key, self.mode)
 
     def text(self, key: ProblemKey) -> str:
-        return f"{key[0]} {self.operation.glyph} {key[1]}"
+        return self.operation.question_text(*key, self.mode)
 
     def problem_view(self, problem: ProblemState) -> dict[str, Any]:
         # "left" and "right" rather than minuend/subtrahend: the same view feeds
@@ -430,6 +595,11 @@ class Series:
             "left": problem.m,
             "right": problem.s,
             "text": problem.text,
+            # The equation as cells, so the front end lays out either mode
+            # without knowing which operation it is drilling.
+            "parts": problem.parts,
+            "statement": problem.statement,
+            "translation": problem.translation,
             "points": problem.points,
             "asked": problem.asked,
             "correct": problem.correct,
@@ -632,6 +802,10 @@ class Series:
             "left": problem.m,
             "right": problem.s,
             "text": problem.text,
+            # What was really being asked, spelled out -- the line a miss is
+            # shown so the right answer is read in context.
+            "statement": problem.statement,
+            "translation": problem.translation,
             "delta": problem.points - before,
             "points": problem.points,
             "slow": slow,
@@ -663,12 +837,18 @@ class Series:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            # The sides are what the pool is built from; the ends are written
+            # alongside them so a hunt saved here still loads in a version that
+            # only knew about unbroken runs.
+            "lefts": list(self.lefts),
+            "rights": list(self.rights),
             "m1": self.m1,
             "m2": self.m2,
             "s1": self.s1,
             "s2": self.s2,
             "allow_negative": self.allow_negative,
             "op": self.op,
+            "answer_mode": self.answer_mode,
             "mastery_target": self.mastery_target,
             "timer_enabled": self.timer_enabled,
             "timer_seconds": self.timer_seconds,
@@ -693,20 +873,28 @@ class Series:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Series":
         data = migrate_series(data)
-        m1, m2 = int(data["m1"]), int(data["m2"])
-        s1, s2 = int(data["s1"]), int(data["s2"])
         # A hunt saved before there was a second trainer is a subtraction hunt.
         rules = operation(str(data.get("op", SUB)))
+        # A hunt saved before a side could be a hand-picked list recorded only
+        # its ends, so fall back to the run between them.
+        lefts = clean_side(
+            data["lefts"] if "lefts" in data else range(int(data["m1"]), int(data["m2"]) + 1),
+            rules.labels["m1"],
+        )
+        rights = clean_side(
+            data["rights"] if "rights" in data else range(int(data["s1"]), int(data["s2"]) + 1),
+            rules.labels["s1"],
+        )
         allow_negative = bool(data.get("allow_negative", False)) and rules.supports_negative
-        validate_series(m1, m2, s1, s2, allow_negative, op=rules)
+        mode = rules.mode(data.get("answer_mode", ANSWER_PRODUCT))
+        validate_series(lefts, rights, allow_negative, op=rules, answer_mode=mode)
         target = clamp_mastery_target(data.get("mastery_target", MASTERY_DEFAULT_TARGET))
         series = cls(
-            m1=m1,
-            m2=m2,
-            s1=s1,
-            s2=s2,
+            lefts=lefts,
+            rights=rights,
             allow_negative=allow_negative,
             op=rules.id,
+            answer_mode=mode,
             mastery_target=target,
             timer_enabled=bool(data.get("timer_enabled", False)),
             timer_seconds=clamp_timer_seconds(data.get("timer_seconds", TIMER_DEFAULT_SECONDS)),
@@ -728,11 +916,14 @@ class Series:
             stored[problem.key] = problem
         # Rebuild from the ranges so a hand-edited file can never desync the pool.
         series.problems = {
-            key: stored.get(key, ProblemState(m=key[0], s=key[1], rules=rules, target=target))
+            key: stored.get(
+                key, ProblemState(m=key[0], s=key[1], rules=rules, mode=mode, target=target)
+            )
             for key in series.pool_keys()
         }
         for problem in series.problems.values():
             problem.rules = rules
+            problem.mode = mode
             problem.target = target
         series.current_key = _as_key(data.get("current_key"), series.problems)
         series.retrying = bool(data.get("retrying", False)) and series.current_key is not None
@@ -745,12 +936,15 @@ class Series:
         """Compact view used by the home screen."""
         return {
             "id": self.id,
+            "lefts": list(self.lefts),
+            "rights": list(self.rights),
             "m1": self.m1,
             "m2": self.m2,
             "s1": self.s1,
             "s2": self.s2,
             "allow_negative": self.allow_negative,
             "op": self.op,
+            "answer_mode": self.answer_mode,
             "label": self.label,
             "mastery_target": self.mastery_target,
             "strategy_cutoff": self.strategy_cutoff,
@@ -782,33 +976,47 @@ class Series:
 
 
 def build_pool(
-    m1: int, m2: int, s1: int, s2: int, allow_negative: bool, op: str | Operation = SUB
+    lefts: Side, rights: Side, allow_negative: bool, op: str | Operation = SUB
 ) -> list[ProblemKey]:
-    """Every pair from the two ranges this operation keeps, in reading order."""
+    """Every pair from the two sides this operation keeps, in reading order."""
     rules = operation(op)
     return [
-        (m, s)
-        for m in range(m1, m2 + 1)
-        for s in range(s1, s2 + 1)
-        if rules.in_pool(m, s, allow_negative)
+        (m, s) for m in lefts for s in rights if rules.in_pool(m, s, allow_negative)
     ]
 
 
 def pool_size_for(
-    m1: int, m2: int, s1: int, s2: int, allow_negative: bool, op: str | Operation = SUB
+    lefts: Side, rights: Side, allow_negative: bool, op: str | Operation = SUB
 ) -> int:
-    """Size of the pool without building it — ranges can multiply out to millions."""
-    return operation(op).pool_size(m1, m2, s1, s2, allow_negative)
+    """Size of the pool without building it — sides can multiply out to millions."""
+    return operation(op).pool_size(lefts, rights, allow_negative)
 
 
-def validate_series(
-    m1: int,
-    m2: int,
-    s1: int,
-    s2: int,
-    allow_negative: bool = False,
-    op: str | Operation = SUB,
+def clean_side(values: Any, label: str) -> Side:
+    """The numbers one side draws from: whole, in range, in order, no repeats.
+
+    A side is a *set* of numbers, so the order they arrive in and any duplicates
+    among them say nothing — they are sorted and folded together, and the pool
+    comes out in reading order either way.
+    """
+    if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
+        raise SeriesError(f"{label} must be a list of whole numbers")
+    cleaned = set()
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise SeriesError(f"{label} must be a whole number")
+        if not (0 <= value <= MAX_OPERAND):
+            raise SeriesError(f"{label} must be between 0 and {MAX_OPERAND}")
+        cleaned.add(value)
+    if not cleaned:
+        raise SeriesError(f"pick at least one number for {label}")
+    return tuple(sorted(cleaned))
+
+
+def validate_ranges(
+    m1: int, m2: int, s1: int, s2: int, op: str | Operation = SUB
 ) -> None:
+    """Check the two ends of each side before a run is expanded between them."""
     rules = operation(op)
     for key, value in (("m1", m1), ("m2", m2), ("s1", s1), ("s2", s2)):
         if not isinstance(value, int) or isinstance(value, bool):
@@ -820,13 +1028,25 @@ def validate_series(
     if s1 > s2:
         raise SeriesError(rules.order_errors[1])
 
+
+def validate_series(
+    lefts: Side,
+    rights: Side,
+    allow_negative: bool = False,
+    op: str | Operation = SUB,
+    answer_mode: str = ANSWER_PRODUCT,
+) -> None:
+    rules = operation(op)
+    lefts = clean_side(lefts, rules.labels["m1"])
+    rights = clean_side(rights, rules.labels["s1"])
+
     # Whatever else this operation will not stand for: an empty subtraction pool,
     # a multiplication whose answers run off the pad.
-    rules.check_ranges(m1, m2, s1, s2, allow_negative)
-    size = rules.pool_size(m1, m2, s1, s2, allow_negative)
+    rules.check_pool(lefts, rights, allow_negative, rules.mode(answer_mode))
+    size = rules.pool_size(lefts, rights, allow_negative)
     if size > MAX_POOL_SIZE:
         raise SeriesError(
-            f"those ranges make {size} problems — keep it to {MAX_POOL_SIZE} or fewer"
+            f"those numbers make {size} problems — keep it to {MAX_POOL_SIZE} or fewer"
         )
 
 
@@ -960,9 +1180,29 @@ def choose_problem(series: Series, rng: random.Random | None = None) -> ProblemS
     return rng.choices(candidates, weights=weights, k=1)[0]
 
 
-def _span(low: int, high: int) -> str:
-    """How one side reads in a label: a single number, or a range."""
-    return str(low) if low == high else f"[{low}…{high}]"
+def _span(values: Side) -> str:
+    """How one side reads in a label: one number, a run, or a picked-out list."""
+    if len(values) == 1:
+        return str(values[0])
+    if values[-1] - values[0] == len(values) - 1:
+        return f"[{values[0]}…{values[-1]}]"
+    return "{" + ", ".join(str(v) for v in values) + "}"
+
+
+def _side_id(values: Side) -> str:
+    """How one side reads in a hunt id.
+
+    An unbroken run keeps the ``low-high`` spelling it has always had, so hunts
+    saved before sides could be lists still answer to their own ids.  Anything
+    else is spelled out, which is the only way two different hand-picked sides
+    can be told apart.
+    """
+    values = tuple(values)
+    if len(values) > 1 and values[-1] - values[0] == len(values) - 1:
+        return f"{values[0]}-{values[-1]}"
+    if len(values) == 1:
+        return f"{values[0]}-{values[0]}"
+    return ".".join(str(v) for v in values)
 
 
 def _as_key(raw: Any, problems: dict[ProblemKey, ProblemState]) -> ProblemKey | None:

@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from helpers import answer_correctly, solve_series  # noqa: E402
 from mathhunters import games as games_mod  # noqa: E402
 from mathhunters.engine import (  # noqa: E402
+    ANSWER_FACTOR,
+    ANSWER_PRODUCT,
     MASTERY_DEFAULT_TARGET,
     MAX_OPERAND,
     MAX_POOL_SIZE,
@@ -78,6 +80,110 @@ def test_the_whole_times_table_is_too_big_for_one_hunt():
     with pytest.raises(SeriesError) as exc:
         Series.create(1, 10, 1, 10, op=MUL)
     assert f"keep it to {MAX_POOL_SIZE}" in str(exc.value)
+
+
+# --- a side that names its numbers -------------------------------------------
+
+
+def test_a_side_can_name_the_numbers_it_wants_rather_than_a_run():
+    """The awkward ones, drilled on their own: {4, 6, 7, 8} × 7."""
+    series = Series.create_sides([4, 6, 7, 8], [7], op=MUL)
+    assert [p.key for p in series.ordered_problems()] == [(4, 7), (6, 7), (7, 7), (8, 7)]
+    assert series.label == "{4, 6, 7, 8} × 7"
+    assert series.id == "m4.6.7.8x7-7"
+
+
+def test_a_named_side_is_a_set_so_order_and_repeats_say_nothing():
+    jumbled = Series.create_sides([8, 4, 7, 4, 6], [7, 7], op=MUL)
+    assert jumbled.lefts == (4, 6, 7, 8)
+    assert jumbled.rights == (7,)
+    assert jumbled.id == Series.create_sides([4, 6, 7, 8], [7], op=MUL).id
+
+
+def test_a_side_that_happens_to_be_a_run_keeps_the_id_it_always_had():
+    """So a hunt saved before sides could be lists still answers to its id."""
+    assert Series.create_sides([3], [1, 2, 3, 4], op=MUL).id == "m3-3x1-4"
+    assert Series.create_sides(range(1, 5), [3], op=MUL).id == "m1-4x3-3"
+
+
+def test_a_hunt_over_named_numbers_reloads_as_itself():
+    series = Series.create_sides([4, 6, 7, 8], [7, 9], op=MUL)
+    series.answer(series.next_problem().expected)
+    restored = Series.from_dict(series.to_dict())
+    assert restored.lefts == (4, 6, 7, 8) and restored.rights == (7, 9)
+    assert restored.id == series.id
+    assert restored.points_earned == 1
+
+
+def test_a_hunt_saved_before_sides_could_be_lists_loads_as_the_run():
+    saved = Series.create(2, 4, 1, 3, op=MUL).to_dict()
+    del saved["lefts"], saved["rights"]
+    restored = Series.from_dict(saved)
+    assert restored.lefts == (2, 3, 4) and restored.rights == (1, 2, 3)
+
+
+def test_an_empty_side_is_refused():
+    with pytest.raises(SeriesError, match="at least one"):
+        Series.create_sides([], [1, 2], op=MUL)
+
+
+# --- hunting the missing factor ----------------------------------------------
+
+
+def test_the_product_and_one_factor_are_given_and_the_other_is_the_answer():
+    series = Series.create(6, 6, 1, 4, op=MUL, answer_mode=ANSWER_FACTOR)
+    problem = series.problems[6, 4]
+    assert problem.text == "24 = 6 × ?"
+    assert problem.expected == 4, "the answer is the factor left blank, not the product"
+    assert problem.parts == ["24", "=", "6", "×"]
+    assert problem.statement == "24 = 6 × 4"
+
+
+def test_the_same_problem_is_offered_as_a_division():
+    series = Series.create(6, 6, 1, 4, op=MUL, answer_mode=ANSWER_FACTOR)
+    assert series.problems[6, 4].translation == "24 ÷ 6 = ?"
+    assert series.problems[6, 1].translation == "6 ÷ 6 = ?"
+
+
+def test_answering_the_product_has_no_division_to_show():
+    series = Series.create(6, 6, 1, 4, op=MUL)
+    problem = series.problems[6, 4]
+    assert problem.text == "6 × 4"
+    assert problem.expected == 24
+    assert problem.translation is None
+
+
+def test_hunting_the_missing_factor_is_a_hunt_of_its_own():
+    """Same numbers, a different question — so progress is kept apart."""
+    product = Series.create(6, 6, 1, 4, op=MUL)
+    factor = Series.create(6, 6, 1, 4, op=MUL, answer_mode=ANSWER_FACTOR)
+    assert product.id != factor.id
+    assert factor.id.endswith("-div")
+    assert "find the factor" in factor.label and "find the factor" not in product.label
+
+
+def test_a_missing_factor_hunt_remembers_what_it_asks():
+    series = Series.create(6, 6, 1, 4, op=MUL, answer_mode=ANSWER_FACTOR)
+    restored = Series.from_dict(series.to_dict())
+    assert restored.answer_mode == ANSWER_FACTOR
+    assert restored.problems[6, 4].expected == 4
+
+
+def test_no_groups_has_no_missing_factor_to_find():
+    """0 = 0 × anything, so the question has no one answer — and no division."""
+    with pytest.raises(SeriesError, match="0 groups"):
+        Series.create(0, 3, 1, 4, op=MUL, answer_mode=ANSWER_FACTOR)
+    # Nothing wrong with it when the product is what is being asked for.
+    assert Series.create(0, 3, 1, 4, op=MUL).problems[0, 2].expected == 0
+
+
+def test_the_other_trainer_has_no_missing_factor_mode():
+    """Nothing undoes subtraction here, so the mode is quietly dropped."""
+    series = Series.create(10, 10, 0, 4, op=SUB, answer_mode=ANSWER_FACTOR)
+    assert series.answer_mode == ANSWER_PRODUCT
+    assert "-div" not in series.id
+    assert series.problems[10, 4].expected == 6
+    assert operation(SUB).supports_factor is False
 
 
 def test_the_forge_complains_in_this_game_s_own_words():
@@ -191,6 +297,7 @@ def test_bootstrap_names_the_game(jewel_client):
         "op": "mul",
         "title": "MATH JEWEL HUNTERS",
         "glyph": "×",
+        "supports_factor": True,
     }
 
 
@@ -233,6 +340,85 @@ def test_a_hunt_runs_to_mastery_and_lands_in_history(jewel_client):
     _, boot = jewel_client("GET", "/api/bootstrap")
     assert [s["id"] for s in boot["series"]] == ["m2-3x1-4"]
     assert boot["series"][0]["op"] == "mul"
+
+
+def test_a_hunt_over_picked_out_numbers_can_be_forged_and_played(jewel_client):
+    status, data = jewel_client(
+        "POST", "/api/series", {"lefts": [8, 4, 7, 6], "rights": [7]}
+    )
+    assert status == 200
+    assert data["id"] == "m4.6.7.8x7-7"
+    assert data["label"] == "{4, 6, 7, 8} × 7"
+    assert data["lefts"] == [4, 6, 7, 8] and data["rights"] == [7]
+    assert [p["text"] for p in data["problems"]] == ["4 × 7", "6 × 7", "7 × 7", "8 × 7"]
+
+    _, data = answer_correctly(jewel_client, data)
+    assert data["result"]["correct"] is True
+
+
+def test_a_side_still_reads_as_the_two_ends_of_a_run(jewel_client):
+    """The shape the forge sent before a side could name its numbers."""
+    status, data = jewel_client("POST", "/api/series", {"m1": 3, "m2": 3, "s1": 1, "s2": 4})
+    assert status == 200
+    assert data["id"] == "m3-3x1-4"
+    assert data["lefts"] == [3] and data["rights"] == [1, 2, 3, 4]
+
+
+def test_a_side_with_no_numbers_in_it_is_refused(jewel_client):
+    assert jewel_client("POST", "/api/series", {"lefts": [], "rights": [2]})[0] == 400
+    assert jewel_client("POST", "/api/series", {"lefts": 4, "rights": [2]})[0] == 400
+    assert jewel_client("POST", "/api/series", {"lefts": ["four"], "rights": [2]})[0] == 400
+
+
+def test_a_missing_factor_hunt_asks_for_the_factor_and_shows_the_division(jewel_client):
+    status, data = jewel_client(
+        "POST", "/api/series", {"lefts": [6], "rights": [1, 2, 3, 4], "answer_mode": "factor"}
+    )
+    assert status == 200
+    assert data["id"] == "m6-6x1-4-div"
+    assert data["answer_mode"] == "factor"
+
+    question = data["question"]
+    product = question["left"] * question["right"]
+    assert question["text"] == f"{product} = 6 × ?"
+    assert question["parts"] == [str(product), "=", "6", "×"]
+    assert question["translation"] == f"{product} ÷ 6 = ?"
+
+    # The product is the wrong answer here; the factor is the right one.
+    _, missed = jewel_client("POST", "/api/series/m6-6x1-4-div/answer", {"answer": product})
+    assert missed["result"]["correct"] is False
+    assert missed["result"]["expected"] == question["right"]
+    assert missed["result"]["statement"] == f"{product} = 6 × {question['right']}"
+
+    _, data = answer_correctly(jewel_client, missed)
+    assert data["result"]["correct"] is True
+
+
+def test_a_missing_factor_hunt_runs_to_mastery(jewel_client):
+    _, data = jewel_client(
+        "POST", "/api/series", {"lefts": [7, 8], "rights": [3, 4], "answer_mode": "factor"}
+    )
+    final = solve_series(jewel_client, data)
+    assert final["is_mastered"] is True
+    assert final["mastered_count"] == final["pool_size"] == 4
+
+
+def test_the_same_numbers_asked_both_ways_are_two_hunts(jewel_client):
+    _, product = jewel_client("POST", "/api/series", {"lefts": [6], "rights": [1, 2]})
+    _, factor = jewel_client(
+        "POST", "/api/series", {"lefts": [6], "rights": [1, 2], "answer_mode": "factor"}
+    )
+    assert product["id"] != factor["id"]
+    _, boot = jewel_client("GET", "/api/bootstrap")
+    assert sorted(s["id"] for s in boot["series"]) == ["m6-6x1-2", "m6-6x1-2-div"]
+
+
+def test_a_missing_factor_hunt_over_no_groups_is_refused(jewel_client):
+    status, data = jewel_client(
+        "POST", "/api/series", {"lefts": [0, 2], "rights": [1, 2], "answer_mode": "factor"}
+    )
+    assert status == 400
+    assert "0 groups" in data["error"]
 
 
 def test_the_forge_refuses_answers_the_pad_cannot_hold(jewel_client):

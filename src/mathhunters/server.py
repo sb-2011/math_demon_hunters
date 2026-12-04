@@ -26,6 +26,8 @@ from . import assets as assets_mod
 from . import games as games_mod
 from . import packs as packs_mod
 from .engine import (
+    ANSWER_FACTOR,
+    ANSWER_PRODUCT,
     CORRECT_POINTS,
     MASTERY_DEFAULT_TARGET,
     MASTERY_MAX_TARGET,
@@ -48,8 +50,11 @@ PROJECT_ROOT = PACKAGE_DIR.parents[1]
 ASSETS_DIR = PROJECT_ROOT / "assets"
 IMAGES_DIR = PROJECT_ROOT / "images"
 
-# The leading letter is the operation's (see engine.Operation.id_prefix).
-SERIES_ID_RE = re.compile(r"^[a-z]\d{1,3}-\d{1,3}x\d{1,3}-\d{1,3}(-neg)?$")
+# The leading letter is the operation's (see engine.Operation.id_prefix).  Each
+# side is either a run (``low-high``) or the numbers it names (``4.6.7.8``); see
+# engine._side_id.
+_SIDE_ID = r"\d{1,3}(?:[-.]\d{1,3})*"
+SERIES_ID_RE = re.compile(rf"^[a-z]{_SIDE_ID}x{_SIDE_ID}(-neg)?(-div)?$")
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -267,6 +272,9 @@ class HunterHandler(BaseHTTPRequestHandler):
                 "op": self.game.op,
                 "title": self.game.title,
                 "glyph": operation(self.game.op).glyph,
+                # Whether a hunt here can blank out an operand instead of the
+                # result -- what makes the missing-factor option worth offering.
+                "supports_factor": operation(self.game.op).supports_factor,
             },
             "series": [s.summary() for s in self.store.all_series()],
             "assets": assets_mod.scan(self.assets_dir),
@@ -286,18 +294,19 @@ class HunterHandler(BaseHTTPRequestHandler):
         }
 
     def _start_series(self, body: dict[str, Any]) -> dict[str, Any]:
-        # Either side may be a range; a side pinned to one number just sends the
-        # same value twice.  What the sides are called depends on the operation.
-        labels = operation(self.game.op).labels
-        m1 = _as_int(body.get("m1"), labels["m1"])
-        m2 = _as_int(body.get("m2"), labels["m2"])
-        s1 = _as_int(body.get("s1"), labels["s1"])
-        s2 = _as_int(body.get("s2"), labels["s2"])
+        # A side arrives either as the numbers it names -- ``lefts``/``rights``
+        # -- or, from anything older, as the two ends of a run.  What the sides
+        # are called depends on the operation.
+        lefts = self._read_side(body, "lefts", ("m1", "m2"))
+        rights = self._read_side(body, "rights", ("s1", "s2"))
         allow_negative = bool(body.get("allow_negative"))
+        answer_mode = _as_answer_mode(body.get("answer_mode"))
         restart = bool(body.get("restart"))
 
         with self.store.lock:
-            series = self.store.get_or_create(m1, m2, s1, s2, allow_negative)
+            series = self.store.get_or_create_sides(
+                lefts, rights, allow_negative, answer_mode=answer_mode
+            )
             # The seal target and the timer are launch choices, not part of the
             # hunt's identity, so they are re-applied every time it is opened.
             # Points already earned carry over to the new target.
@@ -313,6 +322,27 @@ class HunterHandler(BaseHTTPRequestHandler):
             series.resume()  # the session clock runs while the hunt is open
             self.store.save()
             return self._series_payload(series)
+
+    def _read_side(self, body: dict[str, Any], key: str, ends: tuple[str, str]) -> list[int]:
+        """One side of the operation, however the request spells it out.
+
+        ``lefts``/``rights`` is the whole side; the two ends of a run are what
+        the forge sent before a side could be a hand-picked list.
+        """
+        rules = operation(self.game.op)
+        label = rules.labels[ends[0]]
+        if key in body:
+            values = body[key]
+            if not isinstance(values, list):
+                raise ApiError(f"{label} must be a list of whole numbers")
+            if not values:
+                raise ApiError(f"pick at least one number for {label}")
+            return [_as_int(value, label) for value in values]
+        low = _as_int(body.get(ends[0]), rules.labels[ends[0]])
+        high = _as_int(body.get(ends[1]), rules.labels[ends[1]])
+        if low > high:
+            raise ApiError(rules.order_errors[0 if key == "lefts" else 1])
+        return list(range(low, high + 1))
 
     def _answer(self, series: Series, body: dict[str, Any]) -> dict[str, Any]:
         timed_out = bool(body.get("timed_out"))
@@ -413,6 +443,11 @@ def _safe_join(root: Path, relative: str) -> Path | None:
     except (ValueError, OSError):
         return None
     return candidate
+
+
+def _as_answer_mode(value: Any) -> str:
+    """Which part of a pair the request wants asked for; anything else is the result."""
+    return ANSWER_FACTOR if value == ANSWER_FACTOR else ANSWER_PRODUCT
 
 
 def _as_int(value: Any, name: str, low: int = 0, high: int = MAX_OPERAND) -> int:

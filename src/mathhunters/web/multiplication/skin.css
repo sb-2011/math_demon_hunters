@@ -109,3 +109,30 @@
 .grp__whole.is-done .grp__span { stroke: var(--gold); stroke-dasharray: none; }
 .grp__whole:not(.is-done) .grp__chip { opacity: .5; }
 .grp__caption { font-family: var(--body); font-size: 15px; letter-spacing: 2px; fill: var(--muted); }
+
+/* ====================== the division translation ======================
+   Shown under the working area while a hunt is after a missing factor: the
+   same problem, written with the sign it will carry in a year's time. */
+
+.divide {
+  display: grid; gap: 6px; justify-items: center;
+  width: 100%; padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px dashed rgba(86, 223, 180, .45);
+  background: linear-gradient(180deg, rgba(14, 42, 37, .66), rgba(6, 16, 15, .58));
+}
+.divide__title {
+  margin: 0;
+  font-family: var(--display); font-size: .82rem; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--cyan); text-shadow: var(--ring-cyan);
+}
+.divide__eq {
+  margin: 0;
+  font-family: var(--display); font-size: clamp(1.8rem, 6vw, 2.6rem); font-weight: 700;
+  letter-spacing: .06em; font-variant-numeric: tabular-nums;
+  color: var(--bone); text-shadow: 0 0 22px rgba(86, 223, 180, .6);
+}
+.divide__note {
+  margin: 0; max-width: 46ch; text-align: center;
+  font-size: .72rem; line-height: 1.5; color: var(--muted);
+}

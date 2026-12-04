@@ -20,7 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from . import games as games_mod
-from .engine import Series, SeriesError
+from .engine import (
+    ANSWER_PRODUCT,
+    Series,
+    SeriesError,
+    clean_side,
+    operation,
+    validate_ranges,
+)
 
 SCHEMA_VERSION = 1
 ENV_DATA_DIR = "MATH_HUNTERS_DATA_DIR"
@@ -117,12 +124,39 @@ class Store:
     def get_or_create(
         self, m1: int, m2: int, s1: int, s2: int, allow_negative: bool = False
     ) -> Series:
+        """The hunt over the runs ``[m1…m2]`` and ``[s1…s2]``, opening it if new."""
+        validate_ranges(m1, m2, s1, s2, op=self.game.op)
+        return self.get_or_create_sides(
+            range(m1, m2 + 1), range(s1, s2 + 1), allow_negative
+        )
+
+    def get_or_create_sides(
+        self,
+        lefts: Any,
+        rights: Any,
+        allow_negative: bool = False,
+        answer_mode: str = ANSWER_PRODUCT,
+    ) -> Series:
+        """The hunt over these two sides, opening it if it is a new one.
+
+        The numbers are cleaned up first, so the same side asked for as
+        ``[7, 4, 4]`` and as ``[4, 7]`` finds the one hunt rather than two.
+        """
         op = self.game.op
-        series_id = Series.make_id(m1, m2, s1, s2, allow_negative, op=op)
+        rules = operation(op)
+        # Settle what this operation will actually run before the id is built,
+        # so the hunt is filed under the id it will go on to report.
+        allow_negative = allow_negative and rules.supports_negative
+        answer_mode = rules.mode(answer_mode)
+        lefts = clean_side(lefts, rules.labels["m1"])
+        rights = clean_side(rights, rules.labels["s1"])
+        series_id = Series.make_id(lefts, rights, allow_negative, op=op, answer_mode=answer_mode)
         with self._lock:
             series = self._series.get(series_id)
             if series is None:
-                series = Series.create(m1, m2, s1, s2, allow_negative, op=op)
+                series = Series.create_sides(
+                    lefts, rights, allow_negative, op=op, answer_mode=answer_mode
+                )
                 self._series[series_id] = series
                 self.save()
             return series

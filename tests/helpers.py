@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mathhunters.engine import operation  # noqa: E402
+from mathhunters.engine import ANSWER_PRODUCT, operation  # noqa: E402
 
 # The smallest valid PNG, used wherever a test needs a real image on disk.
 PNG_BYTES = bytes.fromhex(
@@ -26,10 +26,16 @@ def make_pack(images_root: Path, name: str, count: int) -> Path:
 
 
 def expected_answer(payload: dict, question: dict | None = None) -> int:
-    """What the pending question works out to, under that hunt's operation."""
+    """What has to be typed in for the pending question.
+
+    That is the result under most hunts, and the blanked-out operand under one
+    hunting a missing factor -- see engine.Operation.answer_for.
+    """
     question = question or payload["question"]
     assert question is not None, "no question was pending"
-    return operation(payload["op"]).expected(question["left"], question["right"])
+    return operation(payload["op"]).answer_for(
+        question["left"], question["right"], payload.get("answer_mode", ANSWER_PRODUCT)
+    )
 
 
 def answer_correctly(client, payload: dict, elapsed_ms: int = 500):

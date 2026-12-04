@@ -48,16 +48,46 @@ same countdown and hunt clock. What changes is the operation and the skin.
 
 Both sides of the forge are factors, read as groups:
 
-| You set                        | The pool becomes                            |
-| ------------------------------ | ------------------------------------------- |
-| groups `3`, in each `1–10`     | `3×1, 3×2, … 3×10` — the three times table  |
-| groups `2–5`, in each `4`      | `2×4, 3×4, 4×4, 5×4`                        |
-| groups `2–4`, in each `1–8`    | every pair from the two ranges              |
+| You set                           | The pool becomes                            |
+| --------------------------------- | ------------------------------------------- |
+| groups `3`, in each `1–10`        | `3×1, 3×2, … 3×10` — the three times table  |
+| groups `2–5`, in each `4`         | `2×4, 3×4, 4×4, 5×4`                        |
+| groups `2–4`, in each `1–8`       | every pair from the two ranges              |
+| groups `4, 6, 7, 8`, in each `7`  | `4×7, 6×7, 7×7, 8×7` — just the awkward ones |
 
 Nothing is left out — no pair of factors goes anywhere a kid hasn't been taught
 — so there is no *allow answers below zero* switch here. It has one limit of its
 own instead: the answer pad holds three digits, so a hunt whose biggest product
 runs past **999** is refused before it starts.
+
+### Hunting the missing factor
+
+Switch on **hunt the missing factor** and the hunt turns the question round. It
+hands over the product and one of the factors and asks for the other:
+
+```
+            24  =  6  ×  ⬚          ← type the 4
+
+   ╭─────────────────────────────────────────╮
+   │       ✦ THE SAME PROBLEM, DIVIDED ✦     │
+   │              24  ÷  6  =  ?             │
+   ╰─────────────────────────────────────────╯
+```
+
+Underneath the equation sits the same problem written the other way round, with
+the sign it will carry in a year's time. That is the whole point of the mode:
+finding a missing factor *is* dividing, and a kid who can answer `24 = 6 × ?`
+can already do `24 ÷ 6` — they just haven't been told what it is called. A miss
+fills the answer into both lines, so the pair is read together.
+
+A hunt asked this way is a hunt of its own (its id ends `-div`), so progress on
+`6 × [1…4]` and on `24 = 6 × ?` never run into each other. Two things follow
+from what the mode asks:
+
+- No strategy picture. Every one of them works out the *product*, which is the
+  number the hunt has already given away; the division line is the help instead.
+- **0** groups is refused, because `0 = 0 × ?` has every answer and, read as a
+  division, divides by zero.
 
 ### The strategy picture: equal groups
 
@@ -96,8 +126,9 @@ preferences are kept apart from the other game's, so the two never mix.
 
 ## How a hunt works
 
-Each side of the problem is either **one number** or **a range**, set
-independently. The pool is every pair the two sides make:
+Each side of the problem is **one number**, **a range**, or **the numbers you
+pick** — typed in as `4, 6, 7, 8` — set independently. The pool is every pair the
+two sides make:
 
 | You set                                    | The pool becomes                        |
 | ------------------------------------------ | --------------------------------------- |
@@ -105,6 +136,12 @@ independently. The pool is every pair the two sides make:
 | start `5–12`, take away `3`                 | `5−3, 6−3, 7−3, … 12−3`                 |
 | start `10–12`, take away `0–4`              | `10−0 … 10−4, 11−0 … 11−4, 12−0 … 12−4` |
 | start `7`, take away `4`                    | `7−4` on its own                        |
+| start `12, 15, 17`, take away `8–9`         | `12−8, 12−9, 15−8, 15−9, 17−8, 17−9`    |
+
+A side that names its numbers is a *set*: repeats fold together and the order
+you type them in says nothing, so `7, 4, 4` and `4, 7` are the same hunt. If the
+numbers happen to run on without a gap the forge says so — `7, 8, 9` reads back
+as `[7…9]`.
 
 (That's the subtraction hunt; the multiplication one reads its two sides as
 groups — see [above](#the-multiplication-hunt).)
@@ -258,15 +295,17 @@ nothing.
 
 ## The screens
 
-**HQ (home)** — forge a new hunt (a number or a range on each side, live preview
-of the problem pool, seal target, countdown option, picture pack), or pick up a
-past hunt.
+**HQ (home)** — forge a new hunt (a number, a range, or the numbers you pick on
+each side, live preview of the problem pool, seal target, countdown option,
+picture pack — and, in the jewel hunt, whether to hunt the missing factor), or
+pick up a past hunt.
 Each past hunt shows a progress ring, how many demons are sealed, and how many
 times it's been cleared. Mastered hunts get a crown and a **Replay** button.
 (The jewel hunt calls this screen *camp*, and counts shards purified.)
 
 **The hunt** — the picture (or the drawn foe), the countdown if it's on, the
-problem, the strategy picture while one is still offered, a point pip per right
+problem, the strategy picture while one is still offered (or the division
+translation, in a missing-factor hunt), a point pip per right
 answer still needed, a hunt clock, a combo counter, and the
 *Hunt Board* at the bottom showing every problem in the pool with its points, so
 a kid can see exactly what's left. Answer with the on-screen keypad or the real
@@ -445,9 +484,10 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q
 ```
 
-170 tests covering the scoring rules, the correction loop on a miss, the
+228 tests covering the scoring rules, the correction loop on a miss, the
 countdown, the hunt clock's pause/resume behaviour, the scheduler's freshness
-guarantees, save/restore, image packs (including awkward filenames), the HTTP
+guarantees, sides that name their own numbers, hunting the missing factor,
+save/restore, image packs (including awkward filenames), the HTTP
 API, and both games — that they keep their hunts and progress apart, and that
 each skin gives the shared front end everything it reads.
 

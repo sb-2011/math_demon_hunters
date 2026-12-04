@@ -54,9 +54,10 @@
       <div class="sides">
         <div class="side" data-side="m" data-mode="one">
           <span class="side__title">Start number</span>
-          <div class="side__modes" role="radiogroup" aria-label="Start number: one number or a range">
+          <div class="side__modes" role="radiogroup" aria-label="Start number: one number, a range, or picked-out numbers">
             <button type="button" class="side__mode side__mode--on" data-mode="one" role="radio" aria-checked="true">One number</button>
             <button type="button" class="side__mode" data-mode="range" role="radio" aria-checked="false">A range</button>
+            <button type="button" class="side__mode" data-mode="list" role="radio" aria-checked="false">Pick numbers</button>
           </div>
           <div class="side__fields">
             <label class="stepper" data-field="m1">
@@ -76,6 +77,13 @@
                 <button type="button" class="stepper__btn" data-step="1" aria-label="increase highest start number">+</button>
               </span>
             </label>
+            <label class="side__list" data-field="m-list">
+              <span class="side__list-label">Numbers</span>
+              <input id="input-m-list" class="side__list-input" type="text" inputmode="numeric"
+                     autocomplete="off" spellcheck="false" placeholder="4, 6, 7, 8"
+                     aria-label="the start numbers to practise" />
+              <small class="side__list-hint">type the ones to practise, separated by commas</small>
+            </label>
           </div>
         </div>
 
@@ -83,9 +91,10 @@
 
         <div class="side" data-side="s" data-mode="range">
           <span class="side__title">Take away</span>
-          <div class="side__modes" role="radiogroup" aria-label="Take away: one number or a range">
+          <div class="side__modes" role="radiogroup" aria-label="Take away: one number, a range, or picked-out numbers">
             <button type="button" class="side__mode" data-mode="one" role="radio" aria-checked="false">One number</button>
             <button type="button" class="side__mode side__mode--on" data-mode="range" role="radio" aria-checked="true">A range</button>
+            <button type="button" class="side__mode" data-mode="list" role="radio" aria-checked="false">Pick numbers</button>
           </div>
           <div class="side__fields">
             <label class="stepper" data-field="s1">
@@ -104,6 +113,13 @@
                 <input id="input-s2" class="stepper__input" type="text" inputmode="numeric" value="9" aria-label="Largest take-away" />
                 <button type="button" class="stepper__btn" data-step="1" aria-label="increase largest take-away">+</button>
               </span>
+            </label>
+            <label class="side__list" data-field="s-list">
+              <span class="side__list-label">Numbers</span>
+              <input id="input-s-list" class="side__list-input" type="text" inputmode="numeric"
+                     autocomplete="off" spellcheck="false" placeholder="4, 6, 7, 8"
+                     aria-label="the take-aways to practise" />
+              <small class="side__list-hint">type the ones to practise, separated by commas</small>
             </label>
           </div>
         </div>
@@ -259,9 +275,9 @@
       <div class="pips" id="pips" aria-label="Points on this problem"></div>
       <div class="equation">
         <span class="equation__a" id="eq-left">10</span>
-        <span class="equation__op">−</span>
+        <span class="equation__op" id="eq-op">−</span>
         <span class="equation__b" id="eq-right">4</span>
-        <span class="equation__eq">=</span>
+        <span class="equation__eq" id="eq-sign">=</span>
         <input id="answer" class="equation__input" type="text" inputmode="none" autocomplete="off"
                spellcheck="false" maxlength="4" placeholder="?" aria-label="Your answer" />
       </div>
